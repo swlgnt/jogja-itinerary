@@ -1,6 +1,6 @@
-# Itinerary Jogja 20-25 Desember 2026
+# Peta Harta Karun Jogja (20-25 Desember 2026)
 
-Aplikasi web mobile-first untuk menampilkan jadwal harian perjalanan dinas dan liburan keluarga di Yogyakarta (20-25 Desember 2026). Seluruh pilihan kuliner, jumlah orang, pilihan naik struktur Candi Borobudur, dan harga tiket yang diubah di web langsung tersimpan di server sehingga tidak kembali ke default saat halaman dimuat ulang dan sinkron antar HP keluarga.
+Aplikasi web mobile-first bertema pencarian harta karun untuk jadwal harian perjalanan dinas dan liburan keluarga di Yogyakarta (20-25 Desember 2026). Seluruh pilihan kuliner, checklist destinasi beserta waktu aktual, status tidak ada kegiatan, jumlah orang, pilihan naik struktur Candi Borobudur, dan harga tiket yang diubah di web langsung tersimpan di server dan sinkron antar HP keluarga.
 
 ## Menjalankan di Komputer / Wi-Fi Lokal
 
@@ -14,24 +14,16 @@ Buka `http://localhost:3000` di komputer, atau buka `http://<IP-lokal-komputer>:
 
 Dalam mode lokal, semua perubahan otomatis tersimpan ke file `data/trip-state.json` (ditulis secara atomik).
 
-Untuk pengembangan:
-
-```bash
-npm run dev
-```
-
 ## Deploy ke Vercel (Sinkron Antar HP dari Mana Saja)
 
-1. Push folder proyek ini ke repositori Git atau jalankan `vercel` dari dalam folder proyek.
-2. Tambahkan integrasi **Upstash Redis** lewat Vercel Marketplace (`vercel install upstash`) agar variabel lingkungan berikut otomatis terpasang:
-   - `UPSTASH_REDIS_REST_URL`
-   - `UPSTASH_REDIS_REST_TOKEN`
-3. Deploy ulang proyek (`vercel --prod`). Begitu kedua variabel lingkungan tersedia, `lib/storage.ts` otomatis beralih dari file lokal ke Upstash Redis tanpa mengubah kode.
+1. Push folder proyek ini ke repositori GitHub.
+2. Import di Vercel, lalu buka tab **Storage -> Create Database -> Upstash Redis (Free) -> Connect to Project**.
+3. Lakukan **Redeploy**. Aplikasi otomatis mendeteksi variabel lingkungan `UPSTASH_REDIS_REST_*` maupun `KV_REST_API_*`.
 
-## Fitur Utama
+## 5 Tab Utama
 
-- **Jadwal**: 6 hari (20-25 Desember 2026), mode tampilan Detail dan Ringkas (dilengkapi perkiraan jarak dari lokasi sebelumnya), serta 10 dropdown pilihan kuliner yang bisa diganti atau diisi manual (termasuk opsi lewati).
-- **Biaya**: Pengaturan jumlah dewasa, jumlah anak, pilihan naik struktur Candi Borobudur, input harga tiket yang belum terisi, subtotal otomatis, dan Total Estimasi.
+- **Jadwal**: Jalur pos harian 20-25 Desember 2026, mode Detail/Ringkas, 10 pilihan kuliner (bisa diganti atau tulis sendiri), serta checklist **Tandai Sudah** (otomatis mencatat waktu aktual dan bisa diedit) dan **Tidak ada kegiatan**.
+- **Rekap**: Papan progres pencarian harta karun keseluruhan dan per hari, daftar lengkap pos yang sudah dikunjungi, dilewati, atau belum, dilengkapi waktu aktual, lokasi, dan tautan Google Maps.
+- **Biaya**: Pengaturan jumlah dewasa, jumlah anak, pilihan naik struktur Candi Borobudur, input harga tiket, dan Total Estimasi otomatis.
 - **Info**: Detail 3 penginapan dengan tautan Google Maps dan 11 tips penting.
-- **Kuliner**: Direktori lengkap 37 tempat kuliner dengan pencarian, filter status rute, dan penanda tempat yang sedang terpilih di jadwal.
-- **Tema**: Mendukung Mode Terang (siang hari) dan Mode Gelap (malam hari).
+- **Kuliner**: Direktori 37 tempat kuliner dengan pencarian, filter status rute, dan penanda tempat yang sedang dipilih di jadwal.

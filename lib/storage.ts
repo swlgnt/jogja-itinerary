@@ -1,8 +1,16 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Redis } from '@upstash/redis';
-import { DEFAULT_TRIP_STATE, SLOT_IDS, TICKET_ITEMS } from './trip-data';
-import type { SlotId, StorageMode, TicketCustomPrice, TripState, TripStatePatch } from './types';
+import { ALL_ACTIVITY_IDS, DEFAULT_TRIP_STATE, SLOT_IDS, TICKET_ITEMS } from './trip-data';
+import type {
+  ActivityCheckRecord,
+  ActivityCheckStatus,
+  SlotId,
+  StorageMode,
+  TicketCustomPrice,
+  TripState,
+  TripStatePatch,
+} from './types';
 
 const REDIS_KEY = 'jogja-trip:2026:state';
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -10,6 +18,8 @@ const STATE_FILE = path.join(DATA_DIR, 'trip-state.json');
 
 const VALID_SLOT_SET = new Set<string>(SLOT_IDS);
 const VALID_TICKET_ID_SET = new Set<string>(TICKET_ITEMS.map((item) => item.id));
+const VALID_ACTIVITY_ID_SET = new Set<string>(ALL_ACTIVITY_IDS);
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 let redisClient: Redis | null = null;
 let writeQueue: Promise<unknown> = Promise.resolve();
@@ -49,9 +59,27 @@ function cloneDefaultState(): TripState {
       climbBorobudur: DEFAULT_TRIP_STATE.ticketConfig.climbBorobudur,
       customPrices: {},
     },
+    activityChecks: {},
     version: 0,
     updatedAt: '',
   };
+}
+
+function sanitizeCheckRecord(value: unknown): ActivityCheckRecord | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as { status?: unknown; actualTime?: unknown; updatedAt?: unknown };
+  const status = candidate.status as ActivityCheckStatus;
+  if (status !== 'pending' && status !== 'visited' && status !== 'skipped') return null;
+  if (status === 'pending') return null;
+
+  const actualTime =
+    typeof candidate.actualTime === 'string' && TIME_RE.test(candidate.actualTime.trim())
+      ? candidate.actualTime.trim()
+      : '';
+  const updatedAt =
+    typeof candidate.updatedAt === 'string' ? candidate.updatedAt.trim().slice(0, 40) : '';
+
+  return { status, actualTime, updatedAt };
 }
 
 function sanitizeCount(value: unknown, fallback: number): number {
@@ -106,6 +134,16 @@ function normalizeStoredState(raw: unknown): TripState {
         if (adult !== null || child !== null) {
           base.ticketConfig.customPrices[ticketId] = { adult, child };
         }
+      }
+    }
+  }
+
+  if (candidate.activityChecks && typeof candidate.activityChecks === 'object') {
+    for (const [actId, rawRecord] of Object.entries(candidate.activityChecks)) {
+      if (!VALID_ACTIVITY_ID_SET.has(actId)) continue;
+      const sanitized = sanitizeCheckRecord(rawRecord);
+      if (sanitized) {
+        base.activityChecks[actId] = sanitized;
       }
     }
   }
@@ -169,6 +207,9 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
         Object.entries(current.ticketConfig.customPrices).map(([k, v]) => [k, { ...v }])
       ),
     },
+    activityChecks: Object.fromEntries(
+      Object.entries(current.activityChecks).map(([k, v]) => [k, { ...v }])
+    ),
     version: current.version + 1,
     updatedAt: new Date().toISOString(),
   };
@@ -214,6 +255,22 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
         } else {
           next.ticketConfig.customPrices[ticketId] = existing;
         }
+      }
+    }
+  }
+
+  if (patch.activityChecks && typeof patch.activityChecks === 'object') {
+    for (const [actId, rawRecord] of Object.entries(patch.activityChecks)) {
+      if (!VALID_ACTIVITY_ID_SET.has(actId)) continue;
+      if (rawRecord === null) {
+        delete next.activityChecks[actId];
+        continue;
+      }
+      const sanitized = sanitizeCheckRecord(rawRecord);
+      if (!sanitized) {
+        delete next.activityChecks[actId];
+      } else {
+        next.activityChecks[actId] = sanitized;
       }
     }
   }

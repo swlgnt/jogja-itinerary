@@ -1,10 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { SlotId, StorageMode, TabId, TripState, TripStatePatch } from '@/lib/types';
+import { computeTreasureProgress } from '@/lib/trip-data';
+import type {
+  ActivityCheckRecord,
+  SlotId,
+  StorageMode,
+  TabId,
+  TripState,
+  TripStatePatch,
+} from '@/lib/types';
 import { CulinaryDirectoryView } from './CulinaryDirectoryView';
 import {
   CalendarIcon,
+  CompassIcon,
+  FlagIcon,
   InfoIcon,
   MoonIcon,
   RefreshIcon,
@@ -13,10 +23,11 @@ import {
   UtensilsIcon,
 } from './Icons';
 import { InfoTipsView } from './InfoTipsView';
+import { RecapView } from './RecapView';
 import { ScheduleView } from './ScheduleView';
 import { TicketsView } from './TicketsView';
 
-const LOCAL_CACHE_KEY = 'jogja-trip-cache-v1';
+const LOCAL_CACHE_KEY = 'jogja-trip-cache-v2';
 
 interface TripAppProps {
   initialState: TripState;
@@ -27,6 +38,7 @@ type SyncStatus = 'idle' | 'loading' | 'saving' | 'saved' | 'error';
 
 const TABS: { id: TabId; label: string; Icon: React.FC<{ className?: string }> }[] = [
   { id: 'jadwal', label: 'Jadwal', Icon: CalendarIcon },
+  { id: 'rekap', label: 'Rekap', Icon: FlagIcon },
   { id: 'biaya', label: 'Biaya', Icon: TicketIcon },
   { id: 'info', label: 'Info', Icon: InfoIcon },
   { id: 'kuliner', label: 'Kuliner', Icon: UtensilsIcon },
@@ -50,12 +62,8 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
   const [errorMessage, setErrorMessage] = useState('');
   const [pendingRetryPatch, setPendingRetryPatch] = useState<TripStatePatch | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [resetOpen, setResetOpen] = useState(false);
-  const [resetting, setResetting] = useState(false);
 
   const lastFetchRef = useRef<number>(Date.now());
-  const resetTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const current = document.documentElement.dataset.theme;
@@ -114,20 +122,6 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
     };
   }, [refreshFromServer]);
 
-  useEffect(() => {
-    if (!resetOpen) return;
-    cancelBtnRef.current?.focus();
-
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        setResetOpen(false);
-        resetTriggerRef.current?.focus();
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [resetOpen]);
-
   function toggleTheme() {
     const nextTheme = theme === 'light' ? 'dark' : 'light';
     setTheme(nextTheme);
@@ -156,6 +150,17 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
         }
       }
 
+      const nextChecks = { ...prev.activityChecks };
+      if (patch.activityChecks) {
+        for (const [actId, record] of Object.entries(patch.activityChecks)) {
+          if (!record || record.status === 'pending') {
+            delete nextChecks[actId];
+          } else {
+            nextChecks[actId] = record;
+          }
+        }
+      }
+
       return {
         ...prev,
         culinaryChoices: nextChoices,
@@ -166,6 +171,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
             patch.ticketConfig?.climbBorobudur ?? prev.ticketConfig.climbBorobudur,
           customPrices: nextCustomPrices,
         },
+        activityChecks: nextChecks,
       };
     });
 
@@ -209,38 +215,24 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
     void applyPatch({ ticketConfig: ticketPatch });
   }
 
-  async function handleConfirmReset() {
-    setResetting(true);
-    setErrorMessage('');
-    try {
-      const response = await fetch('/api/trip-state/reset', { method: 'POST' });
-      if (!response.ok) throw new Error('Reset failed');
-      const data = (await response.json()) as {
-        state: TripState;
-        storageMode: StorageMode;
-      };
-      setTripState(data.state);
-      setStorageMode(data.storageMode);
-      setSyncStatus('saved');
-      setPendingRetryPatch(null);
-      setResetOpen(false);
-      resetTriggerRef.current?.focus();
-    } catch {
-      setErrorMessage('Gagal mengembalikan pilihan ke default. Coba lagi.');
-      setSyncStatus('error');
-    } finally {
-      setResetting(false);
-    }
+  function handleUpdateCheck(activityId: string, record: ActivityCheckRecord) {
+    void applyPatch({
+      activityChecks: {
+        [activityId]: record.status === 'pending' ? null : record,
+      },
+    });
   }
 
+  const progress = computeTreasureProgress(tripState.activityChecks);
   const updatedTime = formatTimeWib(tripState.updatedAt);
-  let syncText = 'Siap dipakai';
+  let syncText = `${progress.visited}/${progress.activeTotal} pos terkumpul`;
   if (syncStatus === 'loading') syncText = 'Memuat data terbaru...';
   else if (syncStatus === 'saving') syncText = 'Menyimpan perubahan...';
   else if (syncStatus === 'saved')
     syncText = updatedTime ? `Tersimpan (${updatedTime})` : 'Tersimpan';
   else if (syncStatus === 'error') syncText = 'Perubahan belum sinkron';
-  else if (updatedTime) syncText = `Pembaruan terakhir ${updatedTime}`;
+  else if (updatedTime)
+    syncText = `${progress.visited}/${progress.activeTotal} pos · Diubah ${updatedTime}`;
 
   return (
     <div className="app-shell">
@@ -251,10 +243,15 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
       <header className="app-header">
         <div className="header-inner">
           <div className="brand-group">
-            <h1 className="brand-title">Jogja 20-25 Des 2026</h1>
-            <p className="sync-line" data-status={syncStatus} aria-live="polite">
-              <span>{syncText}</span>
-            </p>
+            <span className="brand-mark" aria-hidden="true">
+              <CompassIcon />
+            </span>
+            <div className="brand-text-wrap">
+              <h1 className="brand-title">Peta Harta Karun Jogja</h1>
+              <p className="sync-line" data-status={syncStatus} aria-live="polite">
+                <span>{syncText}</span>
+              </p>
+            </div>
           </div>
 
           <div className="header-actions">
@@ -328,7 +325,25 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
         {activeTab === 'jadwal' && (
           <ScheduleView
             culinaryChoices={tripState.culinaryChoices}
+            activityChecks={tripState.activityChecks}
             onSelectCulinary={handleSelectCulinary}
+            onUpdateCheck={handleUpdateCheck}
+            onOpenRecap={() => {
+              setActiveTab('rekap');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            saving={syncStatus === 'saving'}
+          />
+        )}
+        {activeTab === 'rekap' && (
+          <RecapView
+            activityChecks={tripState.activityChecks}
+            culinaryChoices={tripState.culinaryChoices}
+            onUpdateCheck={handleUpdateCheck}
+            onGoToSchedule={() => {
+              setActiveTab('jadwal');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             saving={syncStatus === 'saving'}
           />
         )}
@@ -355,17 +370,11 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
                 : 'File server lokal (data/trip-state.json)'}
             </strong>
           </p>
-          <p>Semua pilihan yang Anda ubah otomatis tersimpan di server.</p>
+          <p>
+            Semua pilihan kuliner, estimasi biaya, dan checklist pos harta karun tersimpan
+            otomatis di server.
+          </p>
         </div>
-
-        <button
-          ref={resetTriggerRef}
-          type="button"
-          className="reset-trigger-btn"
-          onClick={() => setResetOpen(true)}
-        >
-          Kembalikan ke Default
-        </button>
       </footer>
 
       <nav className="bottom-nav" aria-label="Navigasi bawah">
@@ -388,56 +397,6 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
           </button>
         ))}
       </nav>
-
-      {resetOpen && (
-        <div
-          className="dialog-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !resetting) {
-              setResetOpen(false);
-              resetTriggerRef.current?.focus();
-            }
-          }}
-        >
-          <div
-            className="dialog-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="reset-dialog-title"
-          >
-            <h2 id="reset-dialog-title" className="dialog-title">
-              Kembalikan semua pilihan ke default?
-            </h2>
-            <p className="dialog-body">
-              Seluruh pilihan kuliner, jumlah orang, pilihan naik struktur Borobudur,
-              dan harga tiket tambahan akan dikembalikan ke isi awal spreadsheet untuk
-              semua perangkat.
-            </p>
-            <div className="dialog-actions">
-              <button
-                ref={cancelBtnRef}
-                type="button"
-                className="secondary-btn"
-                disabled={resetting}
-                onClick={() => {
-                  setResetOpen(false);
-                  resetTriggerRef.current?.focus();
-                }}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                className="danger-btn"
-                disabled={resetting}
-                onClick={() => void handleConfirmReset()}
-              >
-                {resetting ? 'Mengembalikan...' : 'Ya, kembalikan'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -1,5 +1,7 @@
 import type {
   AccommodationInfo,
+  ActivityCheckRecord,
+  ActivityItem,
   CalculatedTicketRow,
   CulinaryPlace,
   DaySchedule,
@@ -1261,9 +1263,96 @@ export const DEFAULT_TRIP_STATE: TripState = {
     climbBorobudur: true,
     customPrices: {},
   },
+  activityChecks: {},
   version: 0,
   updatedAt: '',
 };
+
+export const ALL_ACTIVITY_IDS: readonly string[] = ITINERARY_DAYS.flatMap((day) =>
+  day.activities.map((activity) => activity.id)
+);
+
+export function resolveActivityDisplay(
+  activity: ActivityItem,
+  culinaryChoices: Record<SlotId, string>
+): { title: string; location: string; mapsUrl: string; isSkippedMeal: boolean } {
+  if (activity.slotId) {
+    const chosen = culinaryChoices[activity.slotId];
+    const resolved = resolveSlotDetails(activity.slotId, chosen);
+    return {
+      title: `${activity.title}: ${resolved.placeName}`,
+      location: resolved.location,
+      mapsUrl: resolved.mapsUrl,
+      isSkippedMeal: resolved.isSkipped,
+    };
+  }
+  return {
+    title: activity.title,
+    location: activity.location ?? 'Sesuai agenda',
+    mapsUrl: activity.mapsUrl ?? '',
+    isSkippedMeal: false,
+  };
+}
+
+export interface DayProgressSummary {
+  total: number;
+  visited: number;
+  skipped: number;
+  activeTotal: number;
+}
+
+export function computeTreasureProgress(
+  activityChecks: Record<string, ActivityCheckRecord>
+): {
+  total: number;
+  visited: number;
+  skipped: number;
+  activeTotal: number;
+  pending: number;
+  percent: number;
+  byDay: Record<string, DayProgressSummary>;
+} {
+  let total = 0;
+  let visited = 0;
+  let skipped = 0;
+  const byDay: Record<string, DayProgressSummary> = {};
+
+  for (const day of ITINERARY_DAYS) {
+    let dayVisited = 0;
+    let daySkipped = 0;
+    for (const act of day.activities) {
+      total += 1;
+      const status = activityChecks[act.id]?.status ?? 'pending';
+      if (status === 'visited') {
+        visited += 1;
+        dayVisited += 1;
+      } else if (status === 'skipped') {
+        skipped += 1;
+        daySkipped += 1;
+      }
+    }
+    byDay[day.id] = {
+      total: day.activities.length,
+      visited: dayVisited,
+      skipped: daySkipped,
+      activeTotal: Math.max(0, day.activities.length - daySkipped),
+    };
+  }
+
+  const activeTotal = Math.max(0, total - skipped);
+  const pending = Math.max(0, activeTotal - visited);
+  const percent = activeTotal === 0 ? 100 : Math.round((visited / activeTotal) * 100);
+
+  return {
+    total,
+    visited,
+    skipped,
+    activeTotal,
+    pending,
+    percent,
+    byDay,
+  };
+}
 
 export function resolveSlotDetails(slotId: SlotId, chosenName: string): ResolvedSlotDetails {
   const trimmed = chosenName.trim();

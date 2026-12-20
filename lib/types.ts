@@ -18,7 +18,15 @@ export type ActivityCategory =
   | 'Dinas'
   | 'Wisata';
 
-export type TabId = 'jadwal' | 'biaya' | 'info' | 'kuliner';
+export type TabId = 'jadwal' | 'rekap' | 'biaya' | 'info' | 'kuliner';
+
+export type ActivityCheckStatus = 'pending' | 'visited' | 'skipped';
+
+export interface ActivityCheckRecord {
+  status: ActivityCheckStatus;
+  actualTime?: string;
+  updatedAt?: string;
+}
 
 export type StorageMode = 'upstash' | 'file';
 
@@ -110,6 +118,7 @@ export interface TicketConfig {
 export interface TripState {
   culinaryChoices: Record<SlotId, string>;
   ticketConfig: TicketConfig;
+  activityChecks: Record<string, ActivityCheckRecord>;
   version: number;
   updatedAt: string;
 }
@@ -122,6 +131,7 @@ export interface TripStatePatch {
     climbBorobudur?: boolean;
     customPrices?: Record<string, Partial<TicketCustomPrice>>;
   };
+  activityChecks?: Record<string, ActivityCheckRecord | null>;
 }
 
 export interface ResolvedSlotDetails {
