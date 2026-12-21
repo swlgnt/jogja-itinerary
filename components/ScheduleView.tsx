@@ -1162,6 +1162,12 @@ export function ScheduleView({
                       ? ' ringkas-item--culinary'
                       : '';
 
+                  const hasDistinctLocation =
+                    Boolean(activity.location) &&
+                    !activity.title
+                      .toLowerCase()
+                      .includes(activity.location!.trim().toLowerCase());
+
                   const titleText = activity.slotId
                     ? `${activity.title}: ${
                         resolveSlotDetails(
@@ -1169,7 +1175,7 @@ export function ScheduleView({
                           culinaryChoices[activity.slotId]
                         ).placeName
                       }`
-                    : `${activity.title}${activity.location ? ` (${activity.location})` : ''}`;
+                    : `${activity.title}${hasDistinctLocation ? ` (${activity.location})` : ''}`;
 
                   const distanceText = activity.slotId
                     ? resolveSlotDetails(
@@ -1252,7 +1258,6 @@ export function ScheduleView({
                           type="button"
                           className="check-btn"
                           aria-pressed={status === 'visited'}
-                          disabled={saving}
                           onClick={() => {
                             if (status === 'visited') {
                               onUpdateCheck(activity.id, {

@@ -864,6 +864,9 @@ textarea {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.card-toolbar .activity-meta-row {
   flex: 1 1 180px;
 }
 
@@ -1362,11 +1365,11 @@ textarea {
 }
 
 .ringkas-item {
-  padding: 12px 14px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .ringkas-item:last-child {
@@ -1407,6 +1410,24 @@ textarea {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.ringkas-meta .move-btn {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.ringkas-meta .check-btn {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 0.84rem;
+}
+
+.ringkas-meta .maps-link {
+  margin-top: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 0.84rem;
 }
 
 /* Section Headings */
