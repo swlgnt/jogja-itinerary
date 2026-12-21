@@ -15,11 +15,16 @@ import type {
   ActivityCategory,
   ActivityCheckRecord,
   ActivityItem,
+  ActivityOverride,
   CompanionOption,
   CustomActivityItem,
   DaySchedule,
   SlotId,
 } from '@/lib/types';
+import {
+  EditActivityModal,
+  type EditModalInitialValues,
+} from './EditActivityModal';
 import {
   AdventureLandscapeSvg,
   ArrowDownIcon,
@@ -29,6 +34,7 @@ import {
   CompassIcon,
   GripIcon,
   MapPinIcon,
+  PencilIcon,
   PlusIcon,
   SlashCircleIcon,
   TrashIcon,
@@ -53,9 +59,11 @@ interface ScheduleViewProps {
   customActivities: CustomActivityItem[];
   dayOrders: Record<string, string[]>;
   activityCompanions: Record<string, CompanionOption[]>;
+  activityOverrides: Record<string, ActivityOverride>;
   onSelectCulinary: (slotId: SlotId, placeName: string) => void;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
   onToggleCompanion: (activityId: string, option: CompanionOption) => void;
+  onSaveOverride: (activityId: string, override: ActivityOverride) => void;
   onReorderDay: (dayId: string, nextOrder: string[]) => void;
   onAddCustomActivity: (payload: NewActivityPayload) => void;
   onDeleteCustomActivity: (activityId: string) => void;
@@ -223,6 +231,7 @@ interface CardMoveToolbarProps {
   isFirst: boolean;
   isLast: boolean;
   isCustom?: boolean;
+  onEdit: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onRequestDelete?: () => void;
@@ -234,6 +243,7 @@ function CardMoveToolbar({
   isFirst,
   isLast,
   isCustom,
+  onEdit,
   onMoveUp,
   onMoveDown,
   onRequestDelete,
@@ -244,6 +254,15 @@ function CardMoveToolbar({
       <span className="drag-hint" title="Geser kartu untuk mengatur urutan" aria-hidden="true">
         <GripIcon />
       </span>
+      <button
+        type="button"
+        className="edit-btn"
+        aria-label={`Edit kegiatan ${activityTitle}`}
+        onClick={onEdit}
+      >
+        <PencilIcon />
+        <span>Edit</span>
+      </button>
       <button
         type="button"
         className="move-btn"
@@ -495,10 +514,12 @@ interface CulinarySlotCardProps {
   slotId: SlotId;
   chosenName: string;
   checkRecord?: ActivityCheckRecord;
+  override?: ActivityOverride;
   companions?: CompanionOption[];
   onSelectCulinary: (slotId: SlotId, placeName: string) => void;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
   onToggleCompanion: (activityId: string, option: CompanionOption) => void;
+  onEdit: (initial: EditModalInitialValues) => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDragStart: () => void;
@@ -518,10 +539,12 @@ function CulinarySlotCard({
   slotId,
   chosenName,
   checkRecord,
+  override,
   companions = [],
   onSelectCulinary,
   onUpdateCheck,
   onToggleCompanion,
+  onEdit,
   onMoveUp,
   onMoveDown,
   onDragStart,
@@ -550,6 +573,20 @@ function CulinarySlotCard({
 
   const status = checkRecord?.status ?? 'pending';
   const resolved = resolveSlotDetails(slotId, chosenName);
+  const displayLocation =
+    override?.location !== undefined && override.location !== ''
+      ? override.location
+      : resolved.location;
+  const displayRoute =
+    override?.durationOrRoute !== undefined && override.durationOrRoute !== ''
+      ? override.durationOrRoute
+      : resolved.routeNote;
+  const displayNotes =
+    override?.notes !== undefined && override.notes !== ''
+      ? override.notes
+      : resolved.notes;
+  const displayMapsUrl =
+    override?.mapsUrl !== undefined ? override.mapsUrl : resolved.mapsUrl;
   const selectId = `culinary-select-${slotId}`;
   const customInputId = `culinary-custom-${slotId}`;
   const slotMeta = SLOT_META[slotId];
@@ -608,6 +645,28 @@ function CulinarySlotCard({
             activityTitle={activity.title}
             isFirst={isFirst}
             isLast={isLast}
+            onEdit={() =>
+              onEdit({
+                activityId: activity.id,
+                isCulinarySlot: true,
+                title: activity.title,
+                time: activity.time,
+                category: activity.category,
+                location:
+                  override?.location !== undefined
+                    ? override.location
+                    : resolved.isSkipped
+                    ? ''
+                    : resolved.location,
+                durationOrRoute:
+                  override?.durationOrRoute !== undefined
+                    ? override.durationOrRoute
+                    : resolved.routeNote,
+                notes: override?.notes !== undefined ? override.notes : resolved.notes,
+                mapsUrl:
+                  override?.mapsUrl !== undefined ? override.mapsUrl : resolved.mapsUrl,
+              })
+            }
             onMoveUp={onMoveUp}
             onMoveDown={onMoveDown}
             disabled={saving}
@@ -686,31 +745,33 @@ function CulinarySlotCard({
           )}
         </div>
 
-        {resolved.isSkipped ? (
+        {resolved.isSkipped && !override?.location ? (
           <p className="activity-detail">
             <strong>Keterangan:</strong> {resolved.routeNote}
           </p>
         ) : (
           <>
             <p className="activity-detail">
-              <strong>Alamat:</strong> {resolved.location}
+              <strong>Alamat:</strong> {displayLocation}
             </p>
             <p className="activity-detail">
-              <strong>Rute / Jarak:</strong> {resolved.routeNote}
+              <strong>Rute / Jarak:</strong> {displayRoute}
             </p>
-            {resolved.menu && (
+            {resolved.menu && !resolved.isSkipped && (
               <p className="activity-detail">
                 <strong>Menu andalan:</strong> {resolved.menu}
               </p>
             )}
-            <p className="activity-detail">
-              <strong>Jam buka:</strong> {resolved.hours}
-            </p>
-            {resolved.notes && <p className="activity-note">{resolved.notes}</p>}
-            {resolved.mapsUrl && (
+            {!resolved.isSkipped && (
+              <p className="activity-detail">
+                <strong>Jam buka:</strong> {resolved.hours}
+              </p>
+            )}
+            {displayNotes && <p className="activity-note">{displayNotes}</p>}
+            {displayMapsUrl && (
               <a
                 className="maps-link"
-                href={resolved.mapsUrl}
+                href={displayMapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -764,9 +825,11 @@ export function ScheduleView({
   customActivities,
   dayOrders,
   activityCompanions,
+  activityOverrides,
   onSelectCulinary,
   onUpdateCheck,
   onToggleCompanion,
+  onSaveOverride,
   onReorderDay,
   onAddCustomActivity,
   onDeleteCustomActivity,
@@ -780,6 +843,8 @@ export function ScheduleView({
   );
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [editingActivity, setEditingActivity] =
+    useState<EditModalInitialValues | null>(null);
 
   useEffect(() => {
     setSelectedDay(getInitialSelectedDay());
@@ -891,7 +956,8 @@ export function ScheduleView({
         const orderedActivities = getOrderedDayActivities(
           day.id,
           customActivities,
-          dayOrders
+          dayOrders,
+          activityOverrides
         );
         const orderedIds = orderedActivities.map((a) => a.id);
 
@@ -978,10 +1044,12 @@ export function ScheduleView({
                         slotId={activity.slotId}
                         chosenName={culinaryChoices[activity.slotId]}
                         checkRecord={checkRecord}
+                        override={activityOverrides[activity.id]}
                         companions={companions}
                         onSelectCulinary={onSelectCulinary}
                         onUpdateCheck={onUpdateCheck}
                         onToggleCompanion={onToggleCompanion}
+                        onEdit={setEditingActivity}
                         onMoveUp={moveUp}
                         onMoveDown={moveDown}
                         onDragStart={handleDragStart}
@@ -1066,6 +1134,19 @@ export function ScheduleView({
                             isFirst={isFirst}
                             isLast={isLast}
                             isCustom={activity.isCustom}
+                            onEdit={() =>
+                              setEditingActivity({
+                                activityId: activity.id,
+                                isCulinarySlot: false,
+                                title: activity.title,
+                                time: activity.time,
+                                category: activity.category,
+                                location: activity.location ?? '',
+                                durationOrRoute: activity.durationOrRoute ?? '',
+                                notes: activity.notes ?? '',
+                                mapsUrl: activity.mapsUrl ?? '',
+                              })
+                            }
                             onMoveUp={moveUp}
                             onMoveDown={moveDown}
                             onRequestDelete={
@@ -1234,6 +1315,55 @@ export function ScheduleView({
                       <div className="ringkas-meta">
                         <button
                           type="button"
+                          className="edit-btn"
+                          aria-label={`Edit kegiatan ${activity.title}`}
+                          onClick={() => {
+                            const ov = activityOverrides[activity.id];
+                            if (activity.slotId) {
+                              const resolved = resolveSlotDetails(
+                                activity.slotId,
+                                culinaryChoices[activity.slotId]
+                              );
+                              setEditingActivity({
+                                activityId: activity.id,
+                                isCulinarySlot: true,
+                                title: activity.title,
+                                time: activity.time,
+                                category: activity.category,
+                                location:
+                                  ov?.location !== undefined
+                                    ? ov.location
+                                    : resolved.isSkipped
+                                    ? ''
+                                    : resolved.location,
+                                durationOrRoute:
+                                  ov?.durationOrRoute !== undefined
+                                    ? ov.durationOrRoute
+                                    : resolved.routeNote,
+                                notes: ov?.notes !== undefined ? ov.notes : resolved.notes,
+                                mapsUrl:
+                                  ov?.mapsUrl !== undefined ? ov.mapsUrl : resolved.mapsUrl,
+                              });
+                            } else {
+                              setEditingActivity({
+                                activityId: activity.id,
+                                isCulinarySlot: false,
+                                title: activity.title,
+                                time: activity.time,
+                                category: activity.category,
+                                location: activity.location ?? '',
+                                durationOrRoute: activity.durationOrRoute ?? '',
+                                notes: activity.notes ?? '',
+                                mapsUrl: activity.mapsUrl ?? '',
+                              });
+                            }
+                          }}
+                        >
+                          <PencilIcon />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
                           className="move-btn"
                           disabled={saving || isFirst}
                           aria-label={`Geser ${activity.title} ke atas`}
@@ -1297,6 +1427,14 @@ export function ScheduleView({
           </article>
         );
       })}
+
+      {editingActivity && (
+        <EditActivityModal
+          initial={editingActivity}
+          onClose={() => setEditingActivity(null)}
+          onSave={onSaveOverride}
+        />
+      )}
     </section>
   );
 }

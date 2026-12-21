@@ -141,6 +141,16 @@ export interface TicketConfig {
   customPrices: Record<string, TicketCustomPrice>;
 }
 
+export interface ActivityOverride {
+  title?: string;
+  time?: string;
+  category?: ActivityCategory;
+  location?: string;
+  durationOrRoute?: string;
+  notes?: string;
+  mapsUrl?: string;
+}
+
 export interface TripState {
   culinaryChoices: Record<SlotId, string>;
   ticketConfig: TicketConfig;
@@ -148,6 +158,7 @@ export interface TripState {
   dayOrders: Record<string, string[]>;
   customActivities: CustomActivityItem[];
   activityCompanions: Record<string, CompanionOption[]>;
+  activityOverrides: Record<string, ActivityOverride>;
   version: number;
   updatedAt: string;
 }
@@ -165,6 +176,7 @@ export interface TripStatePatch {
   addCustomActivity?: NewCustomActivityInput;
   deleteCustomActivityId?: string;
   activityCompanions?: Record<string, CompanionOption[] | null>;
+  activityOverrides?: Record<string, ActivityOverride | null>;
 }
 
 export interface ResolvedSlotDetails {

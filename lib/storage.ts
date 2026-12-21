@@ -10,11 +10,13 @@ import {
   SLOT_IDS,
   TICKET_ITEMS,
   VALID_DAY_IDS,
+  buildGoogleMapsSearchUrl,
 } from './trip-data';
 import type {
   ActivityCategory,
   ActivityCheckRecord,
   ActivityCheckStatus,
+  ActivityOverride,
   CompanionOption,
   CustomActivityItem,
   SlotId,
@@ -82,6 +84,7 @@ function cloneDefaultState(): TripState {
     dayOrders: {},
     customActivities: [],
     activityCompanions: {},
+    activityOverrides: {},
     version: 0,
     updatedAt: '',
   };
@@ -153,6 +156,49 @@ function sanitizeCompanions(value: unknown): CompanionOption[] {
   return COMPANION_OPTIONS.filter((opt) => chosen.has(opt));
 }
 
+function sanitizeMapsUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().slice(0, 400);
+  if (trimmed === '') return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+function sanitizeOverride(raw: unknown): ActivityOverride | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const out: ActivityOverride = {};
+
+  if (typeof obj.title === 'string') {
+    const t = obj.title.trim().slice(0, 140);
+    if (t.length > 0) out.title = t;
+  }
+  if (typeof obj.time === 'string') {
+    const t = obj.time.trim().slice(0, 40);
+    if (t.length > 0) out.time = t;
+  }
+  if (typeof obj.category === 'string' && VALID_CATEGORY_SET.has(obj.category)) {
+    out.category = obj.category as ActivityCategory;
+  }
+  if (typeof obj.location === 'string') {
+    out.location = obj.location.trim().slice(0, 160);
+  }
+  if (typeof obj.durationOrRoute === 'string') {
+    out.durationOrRoute = obj.durationOrRoute.trim().slice(0, 160);
+  }
+  if (typeof obj.notes === 'string') {
+    out.notes = obj.notes.trim().slice(0, 500);
+  }
+  if ('mapsUrl' in obj) {
+    const safeUrl = sanitizeMapsUrl(obj.mapsUrl);
+    if (safeUrl !== undefined) out.mapsUrl = safeUrl;
+  }
+
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function sanitizeCustomActivity(raw: unknown): CustomActivityItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -168,9 +214,7 @@ function sanitizeCustomActivity(raw: unknown): CustomActivityItem | null {
   const time = sanitizeChoiceString(obj.time, 40) ?? 'Fleksibel';
   const location = sanitizeChoiceString(obj.location, 160) ?? undefined;
   const notes = sanitizeChoiceString(obj.notes, 320) ?? undefined;
-  const mapsUrl = location
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${location} Yogyakarta`)}`
-    : undefined;
+  const mapsUrl = location ? buildGoogleMapsSearchUrl(location) : undefined;
 
   return {
     id,
@@ -289,6 +333,16 @@ function normalizeStoredState(raw: unknown): TripState {
     }
   }
 
+  if (candidate.activityOverrides && typeof candidate.activityOverrides === 'object') {
+    for (const [actId, rawOv] of Object.entries(candidate.activityOverrides)) {
+      if (!validActivities.has(actId)) continue;
+      const sanitized = sanitizeOverride(rawOv);
+      if (sanitized) {
+        base.activityOverrides[actId] = sanitized;
+      }
+    }
+  }
+
   if (typeof candidate.version === 'number' && Number.isFinite(candidate.version)) {
     base.version = Math.max(0, Math.floor(candidate.version));
   }
@@ -358,6 +412,9 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
     activityCompanions: Object.fromEntries(
       Object.entries(current.activityCompanions).map(([k, v]) => [k, [...v]])
     ),
+    activityOverrides: Object.fromEntries(
+      Object.entries(current.activityOverrides).map(([k, v]) => [k, { ...v }])
+    ),
     version: current.version + 1,
     updatedAt: new Date().toISOString(),
   };
@@ -368,6 +425,22 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
       const sanitized = sanitizeChoiceString(rawValue);
       if (sanitized) {
         next.culinaryChoices[key as SlotId] = sanitized;
+        // Reset overridden restaurant details while keeping edited time/title/category
+        for (const day of ITINERARY_DAYS) {
+          const match = day.activities.find((a) => a.slotId === key);
+          if (match && next.activityOverrides[match.id]) {
+            const ov = { ...next.activityOverrides[match.id] };
+            delete ov.location;
+            delete ov.durationOrRoute;
+            delete ov.notes;
+            delete ov.mapsUrl;
+            if (Object.keys(ov).length > 0) {
+              next.activityOverrides[match.id] = ov;
+            } else {
+              delete next.activityOverrides[match.id];
+            }
+          }
+        }
       }
     }
   }
@@ -432,6 +505,7 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
       next.customActivities = next.customActivities.filter((item) => item.id !== targetId);
       delete next.activityChecks[targetId];
       delete next.activityCompanions[targetId];
+      delete next.activityOverrides[targetId];
       for (const dayId of Object.keys(next.dayOrders)) {
         next.dayOrders[dayId] = next.dayOrders[dayId].filter((id) => id !== targetId);
       }
@@ -478,6 +552,24 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
         next.activityCompanions[actId] = comps;
       } else {
         delete next.activityCompanions[actId];
+      }
+    }
+  }
+
+  if (patch.activityOverrides && typeof patch.activityOverrides === 'object') {
+    for (const [actId, rawOv] of Object.entries(patch.activityOverrides)) {
+      if (!validActivities.has(actId)) continue;
+      if (rawOv === null || rawOv === undefined) {
+        delete next.activityOverrides[actId];
+        continue;
+      }
+      const sanitized = sanitizeOverride(rawOv);
+      if (sanitized) {
+        const merged: ActivityOverride = {
+          ...(next.activityOverrides[actId] ?? {}),
+          ...sanitized,
+        };
+        next.activityOverrides[actId] = merged;
       }
     }
   }

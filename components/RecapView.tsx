@@ -10,6 +10,7 @@ import {
 } from '@/lib/trip-data';
 import type {
   ActivityCheckRecord,
+  ActivityOverride,
   CompanionOption,
   CustomActivityItem,
   SlotId,
@@ -29,6 +30,7 @@ interface RecapViewProps {
   customActivities: CustomActivityItem[];
   dayOrders: Record<string, string[]>;
   activityCompanions: Record<string, CompanionOption[]>;
+  activityOverrides: Record<string, ActivityOverride>;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
   onToggleCompanion: (activityId: string, option: CompanionOption) => void;
   onGoToSchedule: () => void;
@@ -49,6 +51,7 @@ export function RecapView({
   customActivities,
   dayOrders,
   activityCompanions,
+  activityOverrides,
   onUpdateCheck,
   onToggleCompanion,
   onGoToSchedule,
@@ -66,12 +69,21 @@ export function RecapView({
   const flatEntries = useMemo(() => {
     const items = [];
     for (const day of ITINERARY_DAYS) {
-      const ordered = getOrderedDayActivities(day.id, customActivities, dayOrders);
+      const ordered = getOrderedDayActivities(
+        day.id,
+        customActivities,
+        dayOrders,
+        activityOverrides
+      );
       for (let idx = 0; idx < ordered.length; idx += 1) {
         const act = ordered[idx];
         const record = activityChecks[act.id];
         const status = record?.status ?? 'pending';
-        const display = resolveActivityDisplay(act, culinaryChoices);
+        const display = resolveActivityDisplay(
+          act,
+          culinaryChoices,
+          activityOverrides[act.id]
+        );
         const companions = activityCompanions[act.id] ?? [];
         items.push({
           dayId: day.id,
@@ -87,7 +99,14 @@ export function RecapView({
       }
     }
     return items;
-  }, [activityChecks, culinaryChoices, customActivities, dayOrders, activityCompanions]);
+  }, [
+    activityChecks,
+    culinaryChoices,
+    customActivities,
+    dayOrders,
+    activityCompanions,
+    activityOverrides,
+  ]);
 
   const filteredEntries = useMemo(
     () =>

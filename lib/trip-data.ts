@@ -3,6 +3,7 @@ import type {
   ActivityCategory,
   ActivityCheckRecord,
   ActivityItem,
+  ActivityOverride,
   CalculatedTicketRow,
   CompanionOption,
   CulinaryPlace,
@@ -1285,9 +1286,20 @@ export const DEFAULT_TRIP_STATE: TripState = {
   dayOrders: {},
   customActivities: [],
   activityCompanions: {},
+  activityOverrides: {},
   version: 0,
   updatedAt: '',
 };
+
+const REGION_HINT_RE =
+  /\b(jogja|yogyakarta|magelang|klaten|sleman|bantul|gunungkidul|kulon\s*progo|malang|borobudur|prambanan|kaliurang)\b/i;
+
+export function buildGoogleMapsSearchUrl(location: string): string {
+  const trimmed = location.trim();
+  if (!trimmed) return '';
+  const query = REGION_HINT_RE.test(trimmed) ? trimmed : `${trimmed} Yogyakarta`;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
 
 export const VALID_DAY_IDS: readonly string[] = ITINERARY_DAYS.map((day) => day.id);
 
@@ -1295,10 +1307,31 @@ export const ALL_ACTIVITY_IDS: readonly string[] = ITINERARY_DAYS.flatMap((day) 
   day.activities.map((activity) => activity.id)
 );
 
+export function applyActivityOverride(
+  activity: ActivityItem,
+  override?: ActivityOverride
+): ActivityItem {
+  if (!override) return activity;
+  return {
+    ...activity,
+    title: override.title !== undefined ? override.title : activity.title,
+    time: override.time !== undefined ? override.time : activity.time,
+    category: override.category !== undefined ? override.category : activity.category,
+    location: override.location !== undefined ? override.location : activity.location,
+    durationOrRoute:
+      override.durationOrRoute !== undefined
+        ? override.durationOrRoute
+        : activity.durationOrRoute,
+    notes: override.notes !== undefined ? override.notes : activity.notes,
+    mapsUrl: override.mapsUrl !== undefined ? override.mapsUrl : activity.mapsUrl,
+  };
+}
+
 export function getOrderedDayActivities(
   dayId: string,
   customActivities: CustomActivityItem[] = [],
-  dayOrders: Record<string, string[]> = {}
+  dayOrders: Record<string, string[]> = {},
+  activityOverrides: Record<string, ActivityOverride> = {}
 ): ActivityItem[] {
   const day = ITINERARY_DAYS.find((d) => d.id === dayId);
   if (!day) return [];
@@ -1316,7 +1349,9 @@ export function getOrderedDayActivities(
       isCustom: true,
     }));
 
-  const combined: ActivityItem[] = [...day.activities, ...customsForDay];
+  const combined: ActivityItem[] = [...day.activities, ...customsForDay].map((item) =>
+    applyActivityOverride(item, activityOverrides[item.id])
+  );
   const order = dayOrders[dayId];
   if (!order || order.length === 0) return combined;
 
@@ -1341,21 +1376,24 @@ export function getOrderedDayActivities(
 
 export function resolveActivityDisplay(
   activity: ActivityItem,
-  culinaryChoices: Record<SlotId, string>
+  culinaryChoices: Record<SlotId, string>,
+  override?: ActivityOverride
 ): { title: string; location: string; mapsUrl: string; isSkippedMeal: boolean } {
   if (activity.slotId) {
     const chosen = culinaryChoices[activity.slotId];
     const resolved = resolveSlotDetails(activity.slotId, chosen);
+    const hasCustomLoc = override?.location !== undefined && override.location !== '';
+    const hasCustomMaps = override?.mapsUrl !== undefined;
     return {
       title: `${activity.title}: ${resolved.placeName}`,
-      location: resolved.location,
-      mapsUrl: resolved.mapsUrl,
-      isSkippedMeal: resolved.isSkipped,
+      location: hasCustomLoc ? override!.location! : resolved.location,
+      mapsUrl: hasCustomMaps ? override!.mapsUrl! : resolved.mapsUrl,
+      isSkippedMeal: hasCustomLoc ? false : resolved.isSkipped,
     };
   }
   return {
     title: activity.title,
-    location: activity.location ?? 'Sesuai agenda',
+    location: activity.location || 'Sesuai agenda',
     mapsUrl: activity.mapsUrl ?? '',
     isSkippedMeal: false,
   };

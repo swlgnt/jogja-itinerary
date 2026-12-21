@@ -5,6 +5,7 @@ import { ITINERARY_DAYS, computeTreasureProgress } from '@/lib/trip-data';
 import type {
   ActivityCategory,
   ActivityCheckRecord,
+  ActivityOverride,
   CompanionOption,
   CustomActivityItem,
   SlotId,
@@ -149,6 +150,30 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
       ? { ...prev.culinaryChoices, ...patch.culinaryChoices }
       : prev.culinaryChoices;
 
+    const nextOverrides = Object.fromEntries(
+      Object.entries(prev.activityOverrides).map(([k, v]) => [k, { ...v }])
+    );
+
+    if (patch.culinaryChoices) {
+      for (const key of Object.keys(patch.culinaryChoices)) {
+        for (const day of ITINERARY_DAYS) {
+          const match = day.activities.find((a) => a.slotId === key);
+          if (match && nextOverrides[match.id]) {
+            const ov = { ...nextOverrides[match.id] };
+            delete ov.location;
+            delete ov.durationOrRoute;
+            delete ov.notes;
+            delete ov.mapsUrl;
+            if (Object.keys(ov).length > 0) {
+              nextOverrides[match.id] = ov;
+            } else {
+              delete nextOverrides[match.id];
+            }
+          }
+        }
+      }
+    }
+
     const nextCustomPrices = { ...prev.ticketConfig.customPrices };
     if (patch.ticketConfig?.customPrices) {
       for (const [id, entry] of Object.entries(patch.ticketConfig.customPrices)) {
@@ -219,6 +244,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
         );
         delete nextChecks[targetId];
         delete nextCompanions[targetId];
+        delete nextOverrides[targetId];
         for (const dId of Object.keys(nextDayOrders)) {
           nextDayOrders[dId] = nextDayOrders[dId].filter((id) => id !== targetId);
         }
@@ -241,6 +267,19 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
       }
     }
 
+    if (patch.activityOverrides) {
+      for (const [actId, ov] of Object.entries(patch.activityOverrides)) {
+        if (!ov) {
+          delete nextOverrides[actId];
+        } else {
+          nextOverrides[actId] = {
+            ...(nextOverrides[actId] ?? {}),
+            ...ov,
+          };
+        }
+      }
+    }
+
     return {
       ...prev,
       culinaryChoices: nextChoices,
@@ -255,6 +294,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
       customActivities: nextCustomActivities,
       dayOrders: nextDayOrders,
       activityCompanions: nextCompanions,
+      activityOverrides: nextOverrides,
     };
   }
 
@@ -300,6 +340,12 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
 
   function handleSelectCulinary(slotId: SlotId, placeName: string) {
     void applyPatch({ culinaryChoices: { [slotId]: placeName } });
+  }
+
+  function handleSaveOverride(activityId: string, override: ActivityOverride) {
+    void applyPatch({
+      activityOverrides: { [activityId]: override },
+    });
   }
 
   function handleUpdateTicketConfig(ticketPatch: {
@@ -479,9 +525,11 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
             customActivities={tripState.customActivities}
             dayOrders={tripState.dayOrders}
             activityCompanions={tripState.activityCompanions}
+            activityOverrides={tripState.activityOverrides}
             onSelectCulinary={handleSelectCulinary}
             onUpdateCheck={handleUpdateCheck}
             onToggleCompanion={handleToggleCompanion}
+            onSaveOverride={handleSaveOverride}
             onReorderDay={handleReorderDay}
             onAddCustomActivity={handleAddCustomActivity}
             onDeleteCustomActivity={handleDeleteCustomActivity}
@@ -499,6 +547,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
             customActivities={tripState.customActivities}
             dayOrders={tripState.dayOrders}
             activityCompanions={tripState.activityCompanions}
+            activityOverrides={tripState.activityOverrides}
             onUpdateCheck={handleUpdateCheck}
             onToggleCompanion={handleToggleCompanion}
             onGoToSchedule={() => {
