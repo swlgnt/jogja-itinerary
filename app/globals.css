@@ -24,6 +24,7 @@
   --companion-bg: #EFF6FF;
   --companion-ink: #1D4ED8;
   --companion-border: #60A5FA;
+  --pill-check-ink: #FFFFFF;
   --skipped-bg: #F1F5F9;
   --skipped-ink: #475569;
   --skipped-border: #94A3B8;
@@ -68,6 +69,7 @@ html[data-theme='dark'] {
   --companion-bg: #172554;
   --companion-ink: #93C5FD;
   --companion-border: #3B82F6;
+  --pill-check-ink: #0B1622;
   --skipped-bg: #1E293B;
   --skipped-ink: #CBD5E1;
   --skipped-border: #64748B;
@@ -1077,15 +1079,36 @@ textarea {
 }
 
 .companion-pill {
-  min-height: 36px;
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 6px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink-muted);
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.pill-checkbox {
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-control);
+  background: var(--surface);
+  color: var(--pill-check-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pill-checkbox svg {
+  width: 12px;
+  height: 12px;
 }
 
 .companion-pill:hover:not(:disabled) {
@@ -1099,6 +1122,11 @@ textarea {
   color: var(--companion-ink);
   border: 1.5px solid var(--companion-ink);
   font-weight: 800;
+}
+
+.companion-pill[aria-pressed='true'] .pill-checkbox {
+  background: var(--companion-ink);
+  border-color: var(--companion-ink);
 }
 
 /* Checklist Bar */
@@ -1512,7 +1540,7 @@ textarea {
 
 .companion-stats-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 18px;
 }
@@ -2177,10 +2205,6 @@ textarea {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .companion-stats-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
   .config-card {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: end;
@@ -2227,10 +2251,6 @@ textarea {
 
   .recap-days-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .companion-stats-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
   .stay-grid {

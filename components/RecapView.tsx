@@ -28,9 +28,9 @@ interface RecapViewProps {
   culinaryChoices: Record<SlotId, string>;
   customActivities: CustomActivityItem[];
   dayOrders: Record<string, string[]>;
-  activityCompanions: Record<string, CompanionOption>;
+  activityCompanions: Record<string, CompanionOption[]>;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
-  onUpdateCompanion: (activityId: string, companion: CompanionOption | null) => void;
+  onToggleCompanion: (activityId: string, option: CompanionOption) => void;
   onGoToSchedule: () => void;
   saving: boolean;
 }
@@ -50,7 +50,7 @@ export function RecapView({
   dayOrders,
   activityCompanions,
   onUpdateCheck,
-  onUpdateCompanion,
+  onToggleCompanion,
   onGoToSchedule,
   saving,
 }: RecapViewProps) {
@@ -72,7 +72,7 @@ export function RecapView({
         const record = activityChecks[act.id];
         const status = record?.status ?? 'pending';
         const display = resolveActivityDisplay(act, culinaryChoices);
-        const companion = activityCompanions[act.id];
+        const companions = activityCompanions[act.id] ?? [];
         items.push({
           dayId: day.id,
           dayShort: day.shortLabel,
@@ -82,7 +82,7 @@ export function RecapView({
           record,
           status,
           display,
-          companion,
+          companions,
         });
       }
     }
@@ -93,7 +93,7 @@ export function RecapView({
     () =>
       flatEntries.filter((entry) => {
         if (entry.status !== statusFilter) return false;
-        if (companionFilter !== 'all' && entry.companion !== companionFilter) {
+        if (companionFilter !== 'all' && !entry.companions.includes(companionFilter)) {
           return false;
         }
         return true;
@@ -271,10 +271,10 @@ export function RecapView({
                   {entry.activity.isCustom && (
                     <span className="category-tag category-tag--custom">Tambahan</span>
                   )}
-                  {entry.companion && (
+                  {entry.companions.length > 0 && (
                     <span className="companion-badge">
                       <UsersIcon />
-                      <span>{entry.companion}</span>
+                      <span>{entry.companions.join(', ')}</span>
                     </span>
                   )}
                   {entry.status === 'visited' && (
@@ -325,26 +325,26 @@ export function RecapView({
                 <div className="companion-section">
                   <span className="companion-label">
                     <UsersIcon />
-                    <span>Ke sana dengan siapa:</span>
+                    <span>Ke sana dengan siapa? (bisa pilih banyak)</span>
                   </span>
-                  <div className="companion-pills" role="group" aria-label="Ubah peserta kegiatan">
-                    {COMPANION_OPTIONS.map((option) => (
-                      <button
-                        key={option}
-                        type="button"
-                        className="companion-pill"
-                        aria-pressed={entry.companion === option}
-                        disabled={saving}
-                        onClick={() =>
-                          onUpdateCompanion(
-                            entry.activity.id,
-                            entry.companion === option ? null : option
-                          )
-                        }
-                      >
-                        {option}
-                      </button>
-                    ))}
+                  <div className="companion-pills" role="group" aria-label="Ubah peserta kegiatan, bisa lebih dari satu">
+                    {COMPANION_OPTIONS.map((option) => {
+                      const isActive = entry.companions.includes(option);
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          className="companion-pill"
+                          aria-pressed={isActive}
+                          onClick={() => onToggleCompanion(entry.activity.id, option)}
+                        >
+                          <span className="pill-checkbox" aria-hidden="true">
+                            {isActive && <CheckIcon />}
+                          </span>
+                          <span>{option}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

@@ -22,12 +22,7 @@ export type TabId = 'jadwal' | 'rekap' | 'biaya' | 'info' | 'kuliner';
 
 export type ActivityCheckStatus = 'pending' | 'visited' | 'skipped';
 
-export type CompanionOption =
-  | 'Ayah'
-  | 'Bunda'
-  | 'Gyan'
-  | 'Semua (Ayah, Bunda, Gyan)'
-  | 'Teman';
+export type CompanionOption = 'Ayah' | 'Bunda' | 'Gyan';
 
 export interface ActivityCheckRecord {
   status: ActivityCheckStatus;
@@ -96,7 +91,7 @@ export interface NewCustomActivityInput {
   location?: string;
   category: ActivityCategory;
   notes?: string;
-  companion?: CompanionOption;
+  companions?: CompanionOption[];
 }
 
 export interface DaySchedule {
@@ -152,7 +147,7 @@ export interface TripState {
   activityChecks: Record<string, ActivityCheckRecord>;
   dayOrders: Record<string, string[]>;
   customActivities: CustomActivityItem[];
-  activityCompanions: Record<string, CompanionOption>;
+  activityCompanions: Record<string, CompanionOption[]>;
   version: number;
   updatedAt: string;
 }
@@ -169,7 +164,7 @@ export interface TripStatePatch {
   dayOrders?: Record<string, string[]>;
   addCustomActivity?: NewCustomActivityInput;
   deleteCustomActivityId?: string;
-  activityCompanions?: Record<string, CompanionOption | null>;
+  activityCompanions?: Record<string, CompanionOption[] | null>;
 }
 
 export interface ResolvedSlotDetails {

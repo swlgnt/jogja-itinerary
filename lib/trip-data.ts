@@ -22,8 +22,6 @@ export const COMPANION_OPTIONS: readonly CompanionOption[] = [
   'Ayah',
   'Bunda',
   'Gyan',
-  'Semua (Ayah, Bunda, Gyan)',
-  'Teman',
 ] as const;
 
 export const ACTIVITY_CATEGORIES: readonly ActivityCategory[] = [
@@ -1381,7 +1379,7 @@ export function getQuestRank(percent: number): string {
 export function computeTreasureProgress(
   activityChecks: Record<string, ActivityCheckRecord>,
   customActivities: CustomActivityItem[] = [],
-  activityCompanions: Record<string, CompanionOption> = {}
+  activityCompanions: Record<string, CompanionOption[]> = {}
 ): {
   total: number;
   visited: number;
@@ -1403,8 +1401,6 @@ export function computeTreasureProgress(
     Ayah: 0,
     Bunda: 0,
     Gyan: 0,
-    'Semua (Ayah, Bunda, Gyan)': 0,
-    Teman: 0,
   };
 
   for (const day of ITINERARY_DAYS) {
@@ -1417,9 +1413,13 @@ export function computeTreasureProgress(
       if (status === 'visited') {
         visited += 1;
         dayVisited += 1;
-        const comp = activityCompanions[act.id];
-        if (comp && comp in visitedByCompanion) {
-          visitedByCompanion[comp] += 1;
+        const comps = activityCompanions[act.id] ?? [];
+        if (comps.length > 0) {
+          for (const comp of comps) {
+            if (comp in visitedByCompanion) {
+              visitedByCompanion[comp] += 1;
+            }
+          }
         } else {
           visitedUnassigned += 1;
         }

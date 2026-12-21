@@ -67,6 +67,13 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
 
   const lastFetchRef = useRef<number>(Date.now());
+  const tripStateRef = useRef<TripState>(initialState);
+  const patchQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const inFlightRef = useRef<number>(0);
+
+  useEffect(() => {
+    tripStateRef.current = tripState;
+  }, [tripState]);
 
   useEffect(() => {
     const current = document.documentElement.dataset.theme;
@@ -97,6 +104,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
         storageMode: StorageMode;
       };
       setTripState(data.state);
+      tripStateRef.current = data.state;
       setStorageMode(data.storageMode);
       setErrorMessage('');
       setSyncStatus('idle');
@@ -136,146 +144,158 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
     }
   }
 
-  async function applyPatch(patch: TripStatePatch) {
-    setTripState((prev) => {
-      const nextChoices = patch.culinaryChoices
-        ? { ...prev.culinaryChoices, ...patch.culinaryChoices }
-        : prev.culinaryChoices;
+  function computeNextState(prev: TripState, patch: TripStatePatch): TripState {
+    const nextChoices = patch.culinaryChoices
+      ? { ...prev.culinaryChoices, ...patch.culinaryChoices }
+      : prev.culinaryChoices;
 
-      const nextCustomPrices = { ...prev.ticketConfig.customPrices };
-      if (patch.ticketConfig?.customPrices) {
-        for (const [id, entry] of Object.entries(patch.ticketConfig.customPrices)) {
-          const existing = nextCustomPrices[id] ?? { adult: null, child: null };
-          nextCustomPrices[id] = {
-            adult: entry.adult !== undefined ? entry.adult : existing.adult,
-            child: entry.child !== undefined ? entry.child : existing.child,
-          };
+    const nextCustomPrices = { ...prev.ticketConfig.customPrices };
+    if (patch.ticketConfig?.customPrices) {
+      for (const [id, entry] of Object.entries(patch.ticketConfig.customPrices)) {
+        const existing = nextCustomPrices[id] ?? { adult: null, child: null };
+        nextCustomPrices[id] = {
+          adult: entry.adult !== undefined ? entry.adult : existing.adult,
+          child: entry.child !== undefined ? entry.child : existing.child,
+        };
+      }
+    }
+
+    const nextChecks = { ...prev.activityChecks };
+    if (patch.activityChecks) {
+      for (const [actId, record] of Object.entries(patch.activityChecks)) {
+        if (!record || record.status === 'pending') {
+          delete nextChecks[actId];
+        } else {
+          nextChecks[actId] = record;
         }
       }
+    }
 
-      const nextChecks = { ...prev.activityChecks };
-      if (patch.activityChecks) {
-        for (const [actId, record] of Object.entries(patch.activityChecks)) {
-          if (!record || record.status === 'pending') {
-            delete nextChecks[actId];
-          } else {
-            nextChecks[actId] = record;
-          }
+    let nextCustomActivities = [...prev.customActivities];
+    const nextDayOrders = { ...prev.dayOrders };
+    const nextCompanions = { ...prev.activityCompanions };
+
+    if (patch.addCustomActivity) {
+      const added = patch.addCustomActivity;
+      if (!nextCustomActivities.some((item) => item.id === added.id)) {
+        const newItem: CustomActivityItem = {
+          id: added.id,
+          dayId: added.dayId,
+          title: added.title,
+          time: added.time || 'Fleksibel',
+          category: added.category,
+          location: added.location || undefined,
+          notes: added.notes || undefined,
+          mapsUrl: added.location
+            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                `${added.location} Yogyakarta`
+              )}`
+            : undefined,
+          isCustom: true,
+        };
+        nextCustomActivities.push(newItem);
+
+        const baseIds =
+          ITINERARY_DAYS.find((d) => d.id === added.dayId)?.activities.map(
+            (a) => a.id
+          ) ?? [];
+        const existingOrder = nextDayOrders[added.dayId] ?? baseIds;
+        nextDayOrders[added.dayId] = [
+          added.id,
+          ...existingOrder.filter((id) => id !== added.id),
+        ];
+
+        if (added.companions && added.companions.length > 0) {
+          nextCompanions[added.id] = added.companions;
         }
       }
+    }
 
-      let nextCustomActivities = [...prev.customActivities];
-      const nextDayOrders = { ...prev.dayOrders };
-      const nextCompanions = { ...prev.activityCompanions };
-
-      if (patch.addCustomActivity) {
-        const added = patch.addCustomActivity;
-        if (!nextCustomActivities.some((item) => item.id === added.id)) {
-          const newItem: CustomActivityItem = {
-            id: added.id,
-            dayId: added.dayId,
-            title: added.title,
-            time: added.time || 'Fleksibel',
-            category: added.category,
-            location: added.location || undefined,
-            notes: added.notes || undefined,
-            mapsUrl: added.location
-              ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                  `${added.location} Yogyakarta`
-                )}`
-              : undefined,
-            isCustom: true,
-          };
-          nextCustomActivities.push(newItem);
-
-          const baseIds =
-            ITINERARY_DAYS.find((d) => d.id === added.dayId)?.activities.map(
-              (a) => a.id
-            ) ?? [];
-          const existingOrder = nextDayOrders[added.dayId] ?? baseIds;
-          nextDayOrders[added.dayId] = [
-            added.id,
-            ...existingOrder.filter((id) => id !== added.id),
-          ];
-
-          if (added.companion) {
-            nextCompanions[added.id] = added.companion;
-          }
+    if (patch.deleteCustomActivityId) {
+      const targetId = patch.deleteCustomActivityId;
+      if (nextCustomActivities.some((item) => item.id === targetId)) {
+        nextCustomActivities = nextCustomActivities.filter(
+          (item) => item.id !== targetId
+        );
+        delete nextChecks[targetId];
+        delete nextCompanions[targetId];
+        for (const dId of Object.keys(nextDayOrders)) {
+          nextDayOrders[dId] = nextDayOrders[dId].filter((id) => id !== targetId);
         }
       }
+    }
 
-      if (patch.deleteCustomActivityId) {
-        const targetId = patch.deleteCustomActivityId;
-        if (nextCustomActivities.some((item) => item.id === targetId)) {
-          nextCustomActivities = nextCustomActivities.filter(
-            (item) => item.id !== targetId
-          );
-          delete nextChecks[targetId];
-          delete nextCompanions[targetId];
-          for (const dId of Object.keys(nextDayOrders)) {
-            nextDayOrders[dId] = nextDayOrders[dId].filter((id) => id !== targetId);
-          }
+    if (patch.dayOrders) {
+      for (const [dId, order] of Object.entries(patch.dayOrders)) {
+        nextDayOrders[dId] = [...order];
+      }
+    }
+
+    if (patch.activityCompanions) {
+      for (const [actId, comps] of Object.entries(patch.activityCompanions)) {
+        if (!comps || comps.length === 0) {
+          delete nextCompanions[actId];
+        } else {
+          nextCompanions[actId] = [...comps];
         }
       }
+    }
 
-      if (patch.dayOrders) {
-        for (const [dId, order] of Object.entries(patch.dayOrders)) {
-          nextDayOrders[dId] = [...order];
-        }
-      }
+    return {
+      ...prev,
+      culinaryChoices: nextChoices,
+      ticketConfig: {
+        adults: patch.ticketConfig?.adults ?? prev.ticketConfig.adults,
+        children: patch.ticketConfig?.children ?? prev.ticketConfig.children,
+        climbBorobudur:
+          patch.ticketConfig?.climbBorobudur ?? prev.ticketConfig.climbBorobudur,
+        customPrices: nextCustomPrices,
+      },
+      activityChecks: nextChecks,
+      customActivities: nextCustomActivities,
+      dayOrders: nextDayOrders,
+      activityCompanions: nextCompanions,
+    };
+  }
 
-      if (patch.activityCompanions) {
-        for (const [actId, comp] of Object.entries(patch.activityCompanions)) {
-          if (!comp) {
-            delete nextCompanions[actId];
-          } else {
-            nextCompanions[actId] = comp;
-          }
-        }
-      }
+  function applyPatch(patch: TripStatePatch) {
+    const optimistic = computeNextState(tripStateRef.current, patch);
+    tripStateRef.current = optimistic;
+    setTripState(optimistic);
 
-      return {
-        ...prev,
-        culinaryChoices: nextChoices,
-        ticketConfig: {
-          adults: patch.ticketConfig?.adults ?? prev.ticketConfig.adults,
-          children: patch.ticketConfig?.children ?? prev.ticketConfig.children,
-          climbBorobudur:
-            patch.ticketConfig?.climbBorobudur ?? prev.ticketConfig.climbBorobudur,
-          customPrices: nextCustomPrices,
-        },
-        activityChecks: nextChecks,
-        customActivities: nextCustomActivities,
-        dayOrders: nextDayOrders,
-        activityCompanions: nextCompanions,
-      };
-    });
-
+    inFlightRef.current += 1;
     setSyncStatus('saving');
     setErrorMessage('');
     setPendingRetryPatch(null);
 
-    try {
-      const response = await fetch('/api/trip-state', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      });
-      if (!response.ok) throw new Error('PATCH failed');
-      const data = (await response.json()) as {
-        state: TripState;
-        storageMode: StorageMode;
-      };
-      setTripState(data.state);
-      setStorageMode(data.storageMode);
-      setSyncStatus('saved');
-    } catch {
-      setPendingRetryPatch(patch);
-      setErrorMessage(
-        'Perubahan belum tersimpan ke server. Pastikan koneksi internet aktif lalu tekan Coba simpan lagi.'
-      );
-      setSyncStatus('error');
-    }
+    patchQueueRef.current = patchQueueRef.current.then(async () => {
+      try {
+        const response = await fetch('/api/trip-state', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        if (!response.ok) throw new Error('PATCH failed');
+        const data = (await response.json()) as {
+          state: TripState;
+          storageMode: StorageMode;
+        };
+        setStorageMode(data.storageMode);
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+        if (inFlightRef.current === 0) {
+          tripStateRef.current = data.state;
+          setTripState(data.state);
+          setSyncStatus('saved');
+        }
+      } catch {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+        setPendingRetryPatch(patch);
+        setErrorMessage(
+          'Perubahan belum tersimpan ke server. Pastikan koneksi internet aktif lalu tekan Coba simpan lagi.'
+        );
+        setSyncStatus('error');
+      }
+    });
   }
 
   function handleSelectCulinary(slotId: SlotId, placeName: string) {
@@ -299,12 +319,18 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
     });
   }
 
-  function handleUpdateCompanion(
-    activityId: string,
-    companion: CompanionOption | null
-  ) {
-    void applyPatch({
-      activityCompanions: { [activityId]: companion },
+  function handleToggleCompanion(activityId: string, option: CompanionOption) {
+    const current = tripStateRef.current.activityCompanions[activityId] ?? [];
+    const nextSet = new Set<CompanionOption>(current);
+    if (nextSet.has(option)) {
+      nextSet.delete(option);
+    } else {
+      nextSet.add(option);
+    }
+    const canonicalOrder: CompanionOption[] = ['Ayah', 'Bunda', 'Gyan'];
+    const next = canonicalOrder.filter((opt) => nextSet.has(opt));
+    applyPatch({
+      activityCompanions: { [activityId]: next.length > 0 ? next : null },
     });
   }
 
@@ -321,7 +347,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
     location: string;
     category: ActivityCategory;
     notes: string;
-    companion?: CompanionOption;
+    companions: CompanionOption[];
   }) {
     const rand = Math.random().toString(36).slice(2, 6);
     const id = `custom-${Date.now()}-${rand}`;
@@ -334,7 +360,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
         location: payload.location || undefined,
         category: payload.category,
         notes: payload.notes || undefined,
-        companion: payload.companion,
+        companions: payload.companions.length > 0 ? payload.companions : undefined,
       },
     });
   }
@@ -455,7 +481,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
             activityCompanions={tripState.activityCompanions}
             onSelectCulinary={handleSelectCulinary}
             onUpdateCheck={handleUpdateCheck}
-            onUpdateCompanion={handleUpdateCompanion}
+            onToggleCompanion={handleToggleCompanion}
             onReorderDay={handleReorderDay}
             onAddCustomActivity={handleAddCustomActivity}
             onDeleteCustomActivity={handleDeleteCustomActivity}
@@ -474,7 +500,7 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
             dayOrders={tripState.dayOrders}
             activityCompanions={tripState.activityCompanions}
             onUpdateCheck={handleUpdateCheck}
-            onUpdateCompanion={handleUpdateCompanion}
+            onToggleCompanion={handleToggleCompanion}
             onGoToSchedule={() => {
               setActiveTab('jadwal');
               window.scrollTo({ top: 0, behavior: 'smooth' });

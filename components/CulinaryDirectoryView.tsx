@@ -7,7 +7,7 @@ import { CheckIcon, MapPinIcon, SearchIcon } from './Icons';
 
 interface CulinaryDirectoryViewProps {
   culinaryChoices: Record<SlotId, string>;
-  activityCompanions: Record<string, CompanionOption>;
+  activityCompanions: Record<string, CompanionOption[]>;
 }
 
 type RouteFilter = 'all' | 'in-route' | 'off-route';
@@ -39,11 +39,11 @@ export function CulinaryDirectoryView({
     for (const slotId of SLOT_IDS) {
       const chosen = culinaryChoices[slotId];
       const actId = slotToActivityId.get(slotId);
-      const comp = actId ? activityCompanions[actId] : undefined;
+      const comps = actId ? activityCompanions[actId] ?? [] : [];
       const list = map.get(chosen) ?? [];
       list.push(
         `${SLOT_META[slotId].dayShort}, ${SLOT_META[slotId].mealLabel}${
-          comp ? ` (${comp})` : ''
+          comps.length > 0 ? ` (${comps.join(', ')})` : ''
         }`
       );
       map.set(chosen, list);

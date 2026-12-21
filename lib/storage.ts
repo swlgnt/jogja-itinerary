@@ -129,10 +129,28 @@ function sanitizeChoiceString(value: unknown, maxLen = 120): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function sanitizeCompanion(value: unknown): CompanionOption | null {
-  if (typeof value !== 'string') return null;
-  if (!VALID_COMPANION_SET.has(value)) return null;
-  return value as CompanionOption;
+function sanitizeCompanions(value: unknown): CompanionOption[] {
+  if (typeof value === 'string') {
+    if (value === 'Semua (Ayah, Bunda, Gyan)') {
+      return [...COMPANION_OPTIONS];
+    }
+    if (VALID_COMPANION_SET.has(value)) {
+      return [value as CompanionOption];
+    }
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  const chosen = new Set<string>();
+  for (const item of value) {
+    if (typeof item === 'string') {
+      if (item === 'Semua (Ayah, Bunda, Gyan)') {
+        for (const opt of COMPANION_OPTIONS) chosen.add(opt);
+      } else if (VALID_COMPANION_SET.has(item)) {
+        chosen.add(item);
+      }
+    }
+  }
+  return COMPANION_OPTIONS.filter((opt) => chosen.has(opt));
 }
 
 function sanitizeCustomActivity(raw: unknown): CustomActivityItem | null {
@@ -264,9 +282,9 @@ function normalizeStoredState(raw: unknown): TripState {
   if (candidate.activityCompanions && typeof candidate.activityCompanions === 'object') {
     for (const [actId, rawComp] of Object.entries(candidate.activityCompanions)) {
       if (!validActivities.has(actId)) continue;
-      const comp = sanitizeCompanion(rawComp);
-      if (comp) {
-        base.activityCompanions[actId] = comp;
+      const comps = sanitizeCompanions(rawComp);
+      if (comps.length > 0) {
+        base.activityCompanions[actId] = comps;
       }
     }
   }
@@ -337,7 +355,9 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
       Object.entries(current.dayOrders).map(([k, v]) => [k, [...v]])
     ),
     customActivities: current.customActivities.map((item) => ({ ...item })),
-    activityCompanions: { ...current.activityCompanions },
+    activityCompanions: Object.fromEntries(
+      Object.entries(current.activityCompanions).map(([k, v]) => [k, [...v]])
+    ),
     version: current.version + 1,
     updatedAt: new Date().toISOString(),
   };
@@ -397,9 +417,9 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
       const withoutDup = existingOrder.filter((id) => id !== created.id);
       next.dayOrders[created.dayId] = [created.id, ...withoutDup];
 
-      const companion = sanitizeCompanion(patch.addCustomActivity.companion);
-      if (companion) {
-        next.activityCompanions[created.id] = companion;
+      const comps = sanitizeCompanions(patch.addCustomActivity.companions);
+      if (comps.length > 0) {
+        next.activityCompanions[created.id] = comps;
       }
     }
   }
@@ -453,9 +473,9 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
         delete next.activityCompanions[actId];
         continue;
       }
-      const comp = sanitizeCompanion(rawComp);
-      if (comp) {
-        next.activityCompanions[actId] = comp;
+      const comps = sanitizeCompanions(rawComp);
+      if (comps.length > 0) {
+        next.activityCompanions[actId] = comps;
       } else {
         delete next.activityCompanions[actId];
       }

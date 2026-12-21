@@ -1,6 +1,6 @@
 # Peta Harta Karun Jogja (20-25 Desember 2026)
 
-Aplikasi web mobile-first bertema petualangan pencarian harta karun untuk jadwal harian perjalanan dinas dan liburan keluarga di Yogyakarta (20-25 Desember 2026). Seluruh pilihan kuliner, urutan kartu, kegiatan tambahan, peserta (Ayah, Bunda, Gyan, Semua, Teman), checklist beserta waktu aktual, dan estimasi tiket tersimpan otomatis di server dan sinkron antar HP keluarga.
+Aplikasi web mobile-first bertema petualangan pencarian harta karun untuk jadwal harian perjalanan dinas dan liburan keluarga di Yogyakarta (20-25 Desember 2026). Seluruh pilihan kuliner, urutan kartu, kegiatan tambahan, peserta (Ayah, Bunda, Gyan), checklist beserta waktu aktual, dan estimasi tiket tersimpan otomatis di server dan sinkron antar HP keluarga.
 
 ## Menjalankan di Komputer / Wi-Fi Lokal
 
@@ -19,7 +19,7 @@ Buka `http://localhost:3000` di komputer, atau `http://<IP-lokal-komputer>:3000`
 
 ## Fitur Utama
 
-- **Jadwal**: Geser urutan kartu ke atas/bawah (tombol panah untuk HP maupun drag-and-drop di desktop), tombol **Tambah Kegiatan** di bagian atas setiap hari (kegiatan tambahan dapat dihapus; jadwal asli terlindungi dan tidak bisa dihapus), pilihan **Ke sana dengan siapa?** (`Ayah`, `Bunda`, `Gyan`, `Semua (Ayah, Bunda, Gyan)`, `Teman`), pilihan kuliner, serta checklist **Tandai Sudah** (dengan waktu aktual) dan **Tidak ada kegiatan**.
+- **Jadwal**: Geser urutan kartu ke atas/bawah (tombol panah untuk HP maupun drag-and-drop di desktop), tombol **Tambah Kegiatan** di bagian atas setiap hari (kegiatan tambahan dapat dihapus; jadwal asli terlindungi dan tidak bisa dihapus), pilihan **Ke sana dengan siapa?** (`Ayah`, `Bunda`, `Gyan`, bisa pilih lebih dari satu), pilihan kuliner, serta checklist **Tandai Sudah** (dengan waktu aktual) dan **Tidak ada kegiatan**.
 - **Rekap**: Papan progres dan peringkat penjelajah, ringkasan per hari, jumlah pos terkumpul per peserta, filter status dan peserta, waktu aktual, lokasi, serta tautan Google Maps.
 - **Biaya**: Pengaturan jumlah orang, pilihan naik struktur Candi Borobudur, input harga tiket, dan Total Estimasi otomatis.
 - **Info**: Detail 3 penginapan dan 11 tips penting.

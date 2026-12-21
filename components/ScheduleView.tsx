@@ -44,7 +44,7 @@ interface NewActivityPayload {
   location: string;
   category: ActivityCategory;
   notes: string;
-  companion?: CompanionOption;
+  companions: CompanionOption[];
 }
 
 interface ScheduleViewProps {
@@ -52,10 +52,10 @@ interface ScheduleViewProps {
   activityChecks: Record<string, ActivityCheckRecord>;
   customActivities: CustomActivityItem[];
   dayOrders: Record<string, string[]>;
-  activityCompanions: Record<string, CompanionOption>;
+  activityCompanions: Record<string, CompanionOption[]>;
   onSelectCulinary: (slotId: SlotId, placeName: string) => void;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
-  onUpdateCompanion: (activityId: string, companion: CompanionOption | null) => void;
+  onToggleCompanion: (activityId: string, option: CompanionOption) => void;
   onReorderDay: (dayId: string, nextOrder: string[]) => void;
   onAddCustomActivity: (payload: NewActivityPayload) => void;
   onDeleteCustomActivity: (activityId: string) => void;
@@ -68,38 +68,51 @@ function getCurrentHHMM(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
+function toggleCompanionList(
+  current: CompanionOption[],
+  option: CompanionOption
+): CompanionOption[] {
+  const nextSet = new Set<CompanionOption>(current);
+  if (nextSet.has(option)) {
+    nextSet.delete(option);
+  } else {
+    nextSet.add(option);
+  }
+  return COMPANION_OPTIONS.filter((opt) => nextSet.has(opt));
+}
+
 interface CompanionSelectorProps {
   activityId: string;
-  value?: CompanionOption;
-  onChange: (activityId: string, next: CompanionOption | null) => void;
-  disabled: boolean;
+  value?: CompanionOption[];
+  onToggle: (activityId: string, option: CompanionOption) => void;
 }
 
 function CompanionSelector({
   activityId,
-  value,
-  onChange,
-  disabled,
+  value = [],
+  onToggle,
 }: CompanionSelectorProps) {
   return (
     <div className="companion-section">
       <span className="companion-label">
         <UsersIcon />
-        <span>Ke sana dengan siapa?</span>
+        <span>Ke sana dengan siapa? (bisa pilih banyak)</span>
       </span>
-      <div className="companion-pills" role="group" aria-label="Pilih peserta kegiatan">
+      <div className="companion-pills" role="group" aria-label="Pilih peserta kegiatan, bisa lebih dari satu">
         {COMPANION_OPTIONS.map((option) => {
-          const isActive = value === option;
+          const isActive = value.includes(option);
           return (
             <button
               key={option}
               type="button"
               className="companion-pill"
               aria-pressed={isActive}
-              disabled={disabled}
-              onClick={() => onChange(activityId, isActive ? null : option)}
+              onClick={() => onToggle(activityId, option)}
             >
-              {option}
+              <span className="pill-checkbox" aria-hidden="true">
+                {isActive && <CheckIcon />}
+              </span>
+              <span>{option}</span>
             </button>
           );
         })}
@@ -279,7 +292,7 @@ function AddDayActivity({ dayId, dayLabel, onAdd, saving }: AddDayActivityProps)
   const [location, setLocation] = useState('');
   const [category, setCategory] = useState<ActivityCategory>('Wisata');
   const [notes, setNotes] = useState('');
-  const [companion, setCompanion] = useState<CompanionOption | undefined>(undefined);
+  const [companions, setCompanions] = useState<CompanionOption[]>([]);
   const [error, setError] = useState('');
 
   function resetForm() {
@@ -288,7 +301,7 @@ function AddDayActivity({ dayId, dayLabel, onAdd, saving }: AddDayActivityProps)
     setLocation('');
     setCategory('Wisata');
     setNotes('');
-    setCompanion(undefined);
+    setCompanions([]);
     setError('');
   }
 
@@ -306,7 +319,7 @@ function AddDayActivity({ dayId, dayLabel, onAdd, saving }: AddDayActivityProps)
       location: location.trim(),
       category,
       notes: notes.trim(),
-      companion,
+      companions,
     });
     resetForm();
     setOpen(false);
@@ -411,19 +424,27 @@ function AddDayActivity({ dayId, dayLabel, onAdd, saving }: AddDayActivityProps)
           </div>
 
           <div className="form-field add-form-full">
-            <span className="field-label-neutral">Ke sana dengan siapa? (opsional)</span>
+            <span className="field-label-neutral">Ke sana dengan siapa? (bisa pilih banyak)</span>
             <div className="companion-pills" role="group" aria-label="Pilih peserta kegiatan baru">
-              {COMPANION_OPTIONS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className="companion-pill"
-                  aria-pressed={companion === option}
-                  onClick={() => setCompanion(companion === option ? undefined : option)}
-                >
-                  {option}
-                </button>
-              ))}
+              {COMPANION_OPTIONS.map((option) => {
+                const isActive = companions.includes(option);
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    className="companion-pill"
+                    aria-pressed={isActive}
+                    onClick={() =>
+                      setCompanions((prev) => toggleCompanionList(prev, option))
+                    }
+                  >
+                    <span className="pill-checkbox" aria-hidden="true">
+                      {isActive && <CheckIcon />}
+                    </span>
+                    <span>{option}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -474,10 +495,10 @@ interface CulinarySlotCardProps {
   slotId: SlotId;
   chosenName: string;
   checkRecord?: ActivityCheckRecord;
-  companion?: CompanionOption;
+  companions?: CompanionOption[];
   onSelectCulinary: (slotId: SlotId, placeName: string) => void;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
-  onUpdateCompanion: (activityId: string, next: CompanionOption | null) => void;
+  onToggleCompanion: (activityId: string, option: CompanionOption) => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDragStart: () => void;
@@ -497,10 +518,10 @@ function CulinarySlotCard({
   slotId,
   chosenName,
   checkRecord,
-  companion,
+  companions = [],
   onSelectCulinary,
   onUpdateCheck,
-  onUpdateCompanion,
+  onToggleCompanion,
   onMoveUp,
   onMoveDown,
   onDragStart,
@@ -702,16 +723,15 @@ function CulinarySlotCard({
 
         <CompanionSelector
           activityId={activity.id}
-          value={companion}
-          onChange={onUpdateCompanion}
-          disabled={saving}
+          value={companions}
+          onToggle={onToggleCompanion}
         />
 
         <CheckControls
           activityId={activity.id}
           record={checkRecord}
           onUpdateCheck={onUpdateCheck}
-          saving={saving}
+          saving={false}
         />
       </div>
     </li>
@@ -746,7 +766,7 @@ export function ScheduleView({
   activityCompanions,
   onSelectCulinary,
   onUpdateCheck,
-  onUpdateCompanion,
+  onToggleCompanion,
   onReorderDay,
   onAddCustomActivity,
   onDeleteCustomActivity,
@@ -911,7 +931,7 @@ export function ScheduleView({
                   const isFirst = idx === 0;
                   const isLast = idx === orderedActivities.length - 1;
                   const checkRecord = activityChecks[activity.id];
-                  const companion = activityCompanions[activity.id];
+                  const companions = activityCompanions[activity.id] ?? [];
                   const isDragging =
                     dragState?.dayId === day.id && dragState.fromId === activity.id;
                   const isDragOver =
@@ -958,10 +978,10 @@ export function ScheduleView({
                         slotId={activity.slotId}
                         chosenName={culinaryChoices[activity.slotId]}
                         checkRecord={checkRecord}
-                        companion={companion}
+                        companions={companions}
                         onSelectCulinary={onSelectCulinary}
                         onUpdateCheck={onUpdateCheck}
-                        onUpdateCompanion={onUpdateCompanion}
+                        onToggleCompanion={onToggleCompanion}
                         onMoveUp={moveUp}
                         onMoveDown={moveDown}
                         onDragStart={handleDragStart}
@@ -1109,16 +1129,15 @@ export function ScheduleView({
 
                         <CompanionSelector
                           activityId={activity.id}
-                          value={companion}
-                          onChange={onUpdateCompanion}
-                          disabled={saving}
+                          value={companions}
+                          onToggle={onToggleCompanion}
                         />
 
                         <CheckControls
                           activityId={activity.id}
                           record={checkRecord}
                           onUpdateCheck={onUpdateCheck}
-                          saving={saving}
+                          saving={false}
                         />
                       </div>
                     </li>
@@ -1132,7 +1151,7 @@ export function ScheduleView({
                   const isFirst = idx === 0;
                   const isLast = idx === orderedActivities.length - 1;
                   const checkRecord = activityChecks[activity.id];
-                  const companion = activityCompanions[activity.id];
+                  const companions = activityCompanions[activity.id] ?? [];
                   const status = checkRecord?.status ?? 'pending';
                   const stateClass =
                     status === 'visited'
@@ -1179,8 +1198,10 @@ export function ScheduleView({
                               Tambahan
                             </span>
                           )}
-                          {companion && (
-                            <span className="companion-badge">{companion}</span>
+                          {companions.length > 0 && (
+                            <span className="companion-badge">
+                              {companions.join(', ')}
+                            </span>
                           )}
                           {status === 'visited' && (
                             <span className="status-tag status-tag--visited">
