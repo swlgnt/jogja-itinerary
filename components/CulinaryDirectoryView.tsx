@@ -1,18 +1,20 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { CULINARY_DB, SLOT_IDS, SLOT_META } from '@/lib/trip-data';
-import type { SlotId } from '@/lib/types';
+import { CULINARY_DB, ITINERARY_DAYS, SLOT_IDS, SLOT_META } from '@/lib/trip-data';
+import type { CompanionOption, SlotId } from '@/lib/types';
 import { CheckIcon, MapPinIcon, SearchIcon } from './Icons';
 
 interface CulinaryDirectoryViewProps {
   culinaryChoices: Record<SlotId, string>;
+  activityCompanions: Record<string, CompanionOption>;
 }
 
 type RouteFilter = 'all' | 'in-route' | 'off-route';
 
 export function CulinaryDirectoryView({
   culinaryChoices,
+  activityCompanions,
 }: CulinaryDirectoryViewProps) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<RouteFilter>('all');
@@ -22,16 +24,32 @@ export function CulinaryDirectoryView({
     []
   );
 
+  const slotToActivityId = useMemo(() => {
+    const map = new Map<SlotId, string>();
+    for (const day of ITINERARY_DAYS) {
+      for (const act of day.activities) {
+        if (act.slotId) map.set(act.slotId, act.id);
+      }
+    }
+    return map;
+  }, []);
+
   const selectedSlotsByPlace = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const slotId of SLOT_IDS) {
       const chosen = culinaryChoices[slotId];
+      const actId = slotToActivityId.get(slotId);
+      const comp = actId ? activityCompanions[actId] : undefined;
       const list = map.get(chosen) ?? [];
-      list.push(`${SLOT_META[slotId].dayShort}, ${SLOT_META[slotId].mealLabel}`);
+      list.push(
+        `${SLOT_META[slotId].dayShort}, ${SLOT_META[slotId].mealLabel}${
+          comp ? ` (${comp})` : ''
+        }`
+      );
       map.set(chosen, list);
     }
     return map;
-  }, [culinaryChoices]);
+  }, [culinaryChoices, activityCompanions, slotToActivityId]);
 
   const inRouteCount = useMemo(
     () => realPlaces.filter((place) => place.inRoute).length,
@@ -57,7 +75,7 @@ export function CulinaryDirectoryView({
       </h2>
       <p className="section-intro">
         Semua referensi tempat makan dari database spreadsheet. Tempat yang sedang dipilih
-        di jadwal ditandai otomatis.
+        di jadwal beserta pesertanya ditandai otomatis.
       </p>
 
       <div className="directory-controls">
@@ -125,7 +143,7 @@ export function CulinaryDirectoryView({
           </p>
           <button
             type="button"
-            className="secondary-btn"
+            className="primary-btn"
             onClick={() => {
               setQuery('');
               setFilter('all');

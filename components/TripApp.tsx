@@ -1,9 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { computeTreasureProgress } from '@/lib/trip-data';
+import { ITINERARY_DAYS, computeTreasureProgress } from '@/lib/trip-data';
 import type {
+  ActivityCategory,
   ActivityCheckRecord,
+  CompanionOption,
+  CustomActivityItem,
   SlotId,
   StorageMode,
   TabId,
@@ -27,7 +30,7 @@ import { RecapView } from './RecapView';
 import { ScheduleView } from './ScheduleView';
 import { TicketsView } from './TicketsView';
 
-const LOCAL_CACHE_KEY = 'jogja-trip-cache-v2';
+const LOCAL_CACHE_KEY = 'jogja-trip-cache-v3';
 
 interface TripAppProps {
   initialState: TripState;
@@ -161,6 +164,76 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
         }
       }
 
+      let nextCustomActivities = [...prev.customActivities];
+      const nextDayOrders = { ...prev.dayOrders };
+      const nextCompanions = { ...prev.activityCompanions };
+
+      if (patch.addCustomActivity) {
+        const added = patch.addCustomActivity;
+        if (!nextCustomActivities.some((item) => item.id === added.id)) {
+          const newItem: CustomActivityItem = {
+            id: added.id,
+            dayId: added.dayId,
+            title: added.title,
+            time: added.time || 'Fleksibel',
+            category: added.category,
+            location: added.location || undefined,
+            notes: added.notes || undefined,
+            mapsUrl: added.location
+              ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                  `${added.location} Yogyakarta`
+                )}`
+              : undefined,
+            isCustom: true,
+          };
+          nextCustomActivities.push(newItem);
+
+          const baseIds =
+            ITINERARY_DAYS.find((d) => d.id === added.dayId)?.activities.map(
+              (a) => a.id
+            ) ?? [];
+          const existingOrder = nextDayOrders[added.dayId] ?? baseIds;
+          nextDayOrders[added.dayId] = [
+            added.id,
+            ...existingOrder.filter((id) => id !== added.id),
+          ];
+
+          if (added.companion) {
+            nextCompanions[added.id] = added.companion;
+          }
+        }
+      }
+
+      if (patch.deleteCustomActivityId) {
+        const targetId = patch.deleteCustomActivityId;
+        if (nextCustomActivities.some((item) => item.id === targetId)) {
+          nextCustomActivities = nextCustomActivities.filter(
+            (item) => item.id !== targetId
+          );
+          delete nextChecks[targetId];
+          delete nextCompanions[targetId];
+          for (const dId of Object.keys(nextDayOrders)) {
+            nextDayOrders[dId] = nextDayOrders[dId].filter((id) => id !== targetId);
+          }
+        }
+      }
+
+      if (patch.dayOrders) {
+        for (const [dId, order] of Object.entries(patch.dayOrders)) {
+          nextDayOrders[dId] = [...order];
+        }
+      }
+
+      if (patch.activityCompanions) {
+        for (const [actId, comp] of Object.entries(patch.activityCompanions)) {
+          if (!comp) {
+            delete nextCompanions[actId];
+          } else {
+            nextCompanions[actId] = comp;
+          }
+        }
+      }
+
       return {
         ...prev,
         culinaryChoices: nextChoices,
@@ -172,6 +245,9 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
           customPrices: nextCustomPrices,
         },
         activityChecks: nextChecks,
+        customActivities: nextCustomActivities,
+        dayOrders: nextDayOrders,
+        activityCompanions: nextCompanions,
       };
     });
 
@@ -223,7 +299,55 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
     });
   }
 
-  const progress = computeTreasureProgress(tripState.activityChecks);
+  function handleUpdateCompanion(
+    activityId: string,
+    companion: CompanionOption | null
+  ) {
+    void applyPatch({
+      activityCompanions: { [activityId]: companion },
+    });
+  }
+
+  function handleReorderDay(dayId: string, nextOrder: string[]) {
+    void applyPatch({
+      dayOrders: { [dayId]: nextOrder },
+    });
+  }
+
+  function handleAddCustomActivity(payload: {
+    dayId: string;
+    title: string;
+    time: string;
+    location: string;
+    category: ActivityCategory;
+    notes: string;
+    companion?: CompanionOption;
+  }) {
+    const rand = Math.random().toString(36).slice(2, 6);
+    const id = `custom-${Date.now()}-${rand}`;
+    void applyPatch({
+      addCustomActivity: {
+        id,
+        dayId: payload.dayId,
+        title: payload.title,
+        time: payload.time,
+        location: payload.location || undefined,
+        category: payload.category,
+        notes: payload.notes || undefined,
+        companion: payload.companion,
+      },
+    });
+  }
+
+  function handleDeleteCustomActivity(activityId: string) {
+    void applyPatch({ deleteCustomActivityId: activityId });
+  }
+
+  const progress = computeTreasureProgress(
+    tripState.activityChecks,
+    tripState.customActivities,
+    tripState.activityCompanions
+  );
   const updatedTime = formatTimeWib(tripState.updatedAt);
   let syncText = `${progress.visited}/${progress.activeTotal} pos terkumpul`;
   if (syncStatus === 'loading') syncText = 'Memuat data terbaru...';
@@ -326,8 +450,15 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
           <ScheduleView
             culinaryChoices={tripState.culinaryChoices}
             activityChecks={tripState.activityChecks}
+            customActivities={tripState.customActivities}
+            dayOrders={tripState.dayOrders}
+            activityCompanions={tripState.activityCompanions}
             onSelectCulinary={handleSelectCulinary}
             onUpdateCheck={handleUpdateCheck}
+            onUpdateCompanion={handleUpdateCompanion}
+            onReorderDay={handleReorderDay}
+            onAddCustomActivity={handleAddCustomActivity}
+            onDeleteCustomActivity={handleDeleteCustomActivity}
             onOpenRecap={() => {
               setActiveTab('rekap');
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -339,7 +470,11 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
           <RecapView
             activityChecks={tripState.activityChecks}
             culinaryChoices={tripState.culinaryChoices}
+            customActivities={tripState.customActivities}
+            dayOrders={tripState.dayOrders}
+            activityCompanions={tripState.activityCompanions}
             onUpdateCheck={handleUpdateCheck}
+            onUpdateCompanion={handleUpdateCompanion}
             onGoToSchedule={() => {
               setActiveTab('jadwal');
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -356,7 +491,10 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
         )}
         {activeTab === 'info' && <InfoTipsView />}
         {activeTab === 'kuliner' && (
-          <CulinaryDirectoryView culinaryChoices={tripState.culinaryChoices} />
+          <CulinaryDirectoryView
+            culinaryChoices={tripState.culinaryChoices}
+            activityCompanions={tripState.activityCompanions}
+          />
         )}
       </main>
 
@@ -371,8 +509,8 @@ export function TripApp({ initialState, initialStorageMode }: TripAppProps) {
             </strong>
           </p>
           <p>
-            Semua pilihan kuliner, estimasi biaya, dan checklist pos harta karun tersimpan
-            otomatis di server.
+            Seluruh pilihan kuliner, urutan pos, kegiatan tambahan, peserta, estimasi
+            biaya, dan checklist tersimpan otomatis di server.
           </p>
         </div>
       </footer>

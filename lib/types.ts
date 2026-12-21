@@ -22,6 +22,13 @@ export type TabId = 'jadwal' | 'rekap' | 'biaya' | 'info' | 'kuliner';
 
 export type ActivityCheckStatus = 'pending' | 'visited' | 'skipped';
 
+export type CompanionOption =
+  | 'Ayah'
+  | 'Bunda'
+  | 'Gyan'
+  | 'Semua (Ayah, Bunda, Gyan)'
+  | 'Teman';
+
 export interface ActivityCheckRecord {
   status: ActivityCheckStatus;
   actualTime?: string;
@@ -66,6 +73,30 @@ export interface ActivityItem {
   notes?: string;
   mapsUrl?: string;
   slotId?: SlotId;
+  isCustom?: boolean;
+}
+
+export interface CustomActivityItem {
+  id: string;
+  dayId: string;
+  time: string;
+  title: string;
+  category: ActivityCategory;
+  location?: string;
+  notes?: string;
+  mapsUrl?: string;
+  isCustom: true;
+}
+
+export interface NewCustomActivityInput {
+  id: string;
+  dayId: string;
+  title: string;
+  time?: string;
+  location?: string;
+  category: ActivityCategory;
+  notes?: string;
+  companion?: CompanionOption;
 }
 
 export interface DaySchedule {
@@ -119,6 +150,9 @@ export interface TripState {
   culinaryChoices: Record<SlotId, string>;
   ticketConfig: TicketConfig;
   activityChecks: Record<string, ActivityCheckRecord>;
+  dayOrders: Record<string, string[]>;
+  customActivities: CustomActivityItem[];
+  activityCompanions: Record<string, CompanionOption>;
   version: number;
   updatedAt: string;
 }
@@ -132,6 +166,10 @@ export interface TripStatePatch {
     customPrices?: Record<string, Partial<TicketCustomPrice>>;
   };
   activityChecks?: Record<string, ActivityCheckRecord | null>;
+  dayOrders?: Record<string, string[]>;
+  addCustomActivity?: NewCustomActivityInput;
+  deleteCustomActivityId?: string;
+  activityCompanions?: Record<string, CompanionOption | null>;
 }
 
 export interface ResolvedSlotDetails {

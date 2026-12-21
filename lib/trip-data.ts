@@ -1,9 +1,12 @@
 import type {
   AccommodationInfo,
+  ActivityCategory,
   ActivityCheckRecord,
   ActivityItem,
   CalculatedTicketRow,
+  CompanionOption,
   CulinaryPlace,
+  CustomActivityItem,
   DaySchedule,
   ResolvedSlotDetails,
   SlotId,
@@ -14,6 +17,23 @@ import type {
   TripState,
   TripTip,
 } from './types';
+
+export const COMPANION_OPTIONS: readonly CompanionOption[] = [
+  'Ayah',
+  'Bunda',
+  'Gyan',
+  'Semua (Ayah, Bunda, Gyan)',
+  'Teman',
+] as const;
+
+export const ACTIVITY_CATEGORIES: readonly ActivityCategory[] = [
+  'Wisata',
+  'Makan',
+  'Perjalanan',
+  'Hotel',
+  'Dinas',
+  'Opsional',
+] as const;
 
 export const SLOT_IDS: readonly SlotId[] = [
   'sun-dinner',
@@ -1264,13 +1284,62 @@ export const DEFAULT_TRIP_STATE: TripState = {
     customPrices: {},
   },
   activityChecks: {},
+  dayOrders: {},
+  customActivities: [],
+  activityCompanions: {},
   version: 0,
   updatedAt: '',
 };
 
+export const VALID_DAY_IDS: readonly string[] = ITINERARY_DAYS.map((day) => day.id);
+
 export const ALL_ACTIVITY_IDS: readonly string[] = ITINERARY_DAYS.flatMap((day) =>
   day.activities.map((activity) => activity.id)
 );
+
+export function getOrderedDayActivities(
+  dayId: string,
+  customActivities: CustomActivityItem[] = [],
+  dayOrders: Record<string, string[]> = {}
+): ActivityItem[] {
+  const day = ITINERARY_DAYS.find((d) => d.id === dayId);
+  if (!day) return [];
+
+  const customsForDay: ActivityItem[] = customActivities
+    .filter((item) => item.dayId === dayId)
+    .map((item) => ({
+      id: item.id,
+      time: item.time,
+      title: item.title,
+      category: item.category,
+      location: item.location,
+      notes: item.notes,
+      mapsUrl: item.mapsUrl,
+      isCustom: true,
+    }));
+
+  const combined: ActivityItem[] = [...day.activities, ...customsForDay];
+  const order = dayOrders[dayId];
+  if (!order || order.length === 0) return combined;
+
+  const byId = new Map<string, ActivityItem>(combined.map((item) => [item.id, item]));
+  const ordered: ActivityItem[] = [];
+  const used = new Set<string>();
+
+  for (const id of order) {
+    const match = byId.get(id);
+    if (match && !used.has(id)) {
+      ordered.push(match);
+      used.add(id);
+    }
+  }
+  for (const item of combined) {
+    if (!used.has(item.id)) {
+      ordered.push(item);
+    }
+  }
+  return ordered;
+}
 
 export function resolveActivityDisplay(
   activity: ActivityItem,
@@ -1301,8 +1370,18 @@ export interface DayProgressSummary {
   activeTotal: number;
 }
 
+export function getQuestRank(percent: number): string {
+  if (percent >= 100) return 'Juara Harta Karun Jogja';
+  if (percent >= 70) return 'Kapten Ekspedisi';
+  if (percent >= 30) return 'Pemburu Harta Karun';
+  if (percent >= 1) return 'Penjelajah Pemula';
+  return 'Siap Berangkat';
+}
+
 export function computeTreasureProgress(
-  activityChecks: Record<string, ActivityCheckRecord>
+  activityChecks: Record<string, ActivityCheckRecord>,
+  customActivities: CustomActivityItem[] = [],
+  activityCompanions: Record<string, CompanionOption> = {}
 ): {
   total: number;
   visited: number;
@@ -1310,32 +1389,50 @@ export function computeTreasureProgress(
   activeTotal: number;
   pending: number;
   percent: number;
+  questRank: string;
   byDay: Record<string, DayProgressSummary>;
+  visitedByCompanion: Record<CompanionOption, number>;
+  visitedUnassigned: number;
 } {
   let total = 0;
   let visited = 0;
   let skipped = 0;
+  let visitedUnassigned = 0;
   const byDay: Record<string, DayProgressSummary> = {};
+  const visitedByCompanion: Record<CompanionOption, number> = {
+    Ayah: 0,
+    Bunda: 0,
+    Gyan: 0,
+    'Semua (Ayah, Bunda, Gyan)': 0,
+    Teman: 0,
+  };
 
   for (const day of ITINERARY_DAYS) {
+    const acts = getOrderedDayActivities(day.id, customActivities, {});
     let dayVisited = 0;
     let daySkipped = 0;
-    for (const act of day.activities) {
+    for (const act of acts) {
       total += 1;
       const status = activityChecks[act.id]?.status ?? 'pending';
       if (status === 'visited') {
         visited += 1;
         dayVisited += 1;
+        const comp = activityCompanions[act.id];
+        if (comp && comp in visitedByCompanion) {
+          visitedByCompanion[comp] += 1;
+        } else {
+          visitedUnassigned += 1;
+        }
       } else if (status === 'skipped') {
         skipped += 1;
         daySkipped += 1;
       }
     }
     byDay[day.id] = {
-      total: day.activities.length,
+      total: acts.length,
       visited: dayVisited,
       skipped: daySkipped,
-      activeTotal: Math.max(0, day.activities.length - daySkipped),
+      activeTotal: Math.max(0, acts.length - daySkipped),
     };
   }
 
@@ -1350,7 +1447,10 @@ export function computeTreasureProgress(
     activeTotal,
     pending,
     percent,
+    questRank: getQuestRank(percent),
     byDay,
+    visitedByCompanion,
+    visitedUnassigned,
   };
 }
 

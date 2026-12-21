@@ -1,10 +1,22 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Redis } from '@upstash/redis';
-import { ALL_ACTIVITY_IDS, DEFAULT_TRIP_STATE, SLOT_IDS, TICKET_ITEMS } from './trip-data';
+import {
+  ACTIVITY_CATEGORIES,
+  ALL_ACTIVITY_IDS,
+  COMPANION_OPTIONS,
+  DEFAULT_TRIP_STATE,
+  ITINERARY_DAYS,
+  SLOT_IDS,
+  TICKET_ITEMS,
+  VALID_DAY_IDS,
+} from './trip-data';
 import type {
+  ActivityCategory,
   ActivityCheckRecord,
   ActivityCheckStatus,
+  CompanionOption,
+  CustomActivityItem,
   SlotId,
   StorageMode,
   TicketCustomPrice,
@@ -18,8 +30,15 @@ const STATE_FILE = path.join(DATA_DIR, 'trip-state.json');
 
 const VALID_SLOT_SET = new Set<string>(SLOT_IDS);
 const VALID_TICKET_ID_SET = new Set<string>(TICKET_ITEMS.map((item) => item.id));
-const VALID_ACTIVITY_ID_SET = new Set<string>(ALL_ACTIVITY_IDS);
+const VALID_DAY_SET = new Set<string>(VALID_DAY_IDS);
+const VALID_CATEGORY_SET = new Set<string>(ACTIVITY_CATEGORIES);
+const VALID_COMPANION_SET = new Set<string>(COMPANION_OPTIONS);
+const BASE_ACTIVITY_IDS_BY_DAY = new Map<string, string[]>(
+  ITINERARY_DAYS.map((day) => [day.id, day.activities.map((a) => a.id)])
+);
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const CUSTOM_ID_RE = /^custom-[a-zA-Z0-9_-]{3,56}$/;
+const MAX_CUSTOM_ACTIVITIES = 100;
 
 let redisClient: Redis | null = null;
 let writeQueue: Promise<unknown> = Promise.resolve();
@@ -60,9 +79,20 @@ function cloneDefaultState(): TripState {
       customPrices: {},
     },
     activityChecks: {},
+    dayOrders: {},
+    customActivities: [],
+    activityCompanions: {},
     version: 0,
     updatedAt: '',
   };
+}
+
+function buildValidActivitySet(customActivities: CustomActivityItem[]): Set<string> {
+  const set = new Set<string>(ALL_ACTIVITY_IDS);
+  for (const item of customActivities) {
+    set.add(item.id);
+  }
+  return set;
 }
 
 function sanitizeCheckRecord(value: unknown): ActivityCheckRecord | null {
@@ -93,10 +123,69 @@ function sanitizePrice(value: unknown): number | null {
   return Math.max(0, Math.min(50_000_000, Math.round(value)));
 }
 
-function sanitizeChoiceString(value: unknown): string | null {
+function sanitizeChoiceString(value: unknown, maxLen = 120): string | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim().slice(0, 120);
+  const trimmed = value.trim().slice(0, maxLen);
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function sanitizeCompanion(value: unknown): CompanionOption | null {
+  if (typeof value !== 'string') return null;
+  if (!VALID_COMPANION_SET.has(value)) return null;
+  return value as CompanionOption;
+}
+
+function sanitizeCustomActivity(raw: unknown): CustomActivityItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  const dayId = typeof obj.dayId === 'string' ? obj.dayId.trim() : '';
+  const title = sanitizeChoiceString(obj.title, 140);
+  if (!CUSTOM_ID_RE.test(id) || !VALID_DAY_SET.has(dayId) || !title) return null;
+
+  const rawCategory = typeof obj.category === 'string' ? obj.category : 'Wisata';
+  const category: ActivityCategory = VALID_CATEGORY_SET.has(rawCategory)
+    ? (rawCategory as ActivityCategory)
+    : 'Wisata';
+  const time = sanitizeChoiceString(obj.time, 40) ?? 'Fleksibel';
+  const location = sanitizeChoiceString(obj.location, 160) ?? undefined;
+  const notes = sanitizeChoiceString(obj.notes, 320) ?? undefined;
+  const mapsUrl = location
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${location} Yogyakarta`)}`
+    : undefined;
+
+  return {
+    id,
+    dayId,
+    time,
+    title,
+    category,
+    location,
+    notes,
+    mapsUrl,
+    isCustom: true,
+  };
+}
+
+function sanitizeDayOrder(
+  dayId: string,
+  rawList: unknown,
+  customActivities: CustomActivityItem[]
+): string[] {
+  if (!Array.isArray(rawList)) return [];
+  const allowed = new Set<string>(BASE_ACTIVITY_IDS_BY_DAY.get(dayId) ?? []);
+  for (const item of customActivities) {
+    if (item.dayId === dayId) allowed.add(item.id);
+  }
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const val of rawList) {
+    if (typeof val === 'string' && allowed.has(val) && !seen.has(val)) {
+      clean.push(val);
+      seen.add(val);
+    }
+  }
+  return clean;
 }
 
 function normalizeStoredState(raw: unknown): TripState {
@@ -138,12 +227,46 @@ function normalizeStoredState(raw: unknown): TripState {
     }
   }
 
+  if (Array.isArray(candidate.customActivities)) {
+    const seenIds = new Set<string>();
+    for (const rawItem of candidate.customActivities) {
+      if (base.customActivities.length >= MAX_CUSTOM_ACTIVITIES) break;
+      const sanitized = sanitizeCustomActivity(rawItem);
+      if (sanitized && !seenIds.has(sanitized.id)) {
+        base.customActivities.push(sanitized);
+        seenIds.add(sanitized.id);
+      }
+    }
+  }
+
+  const validActivities = buildValidActivitySet(base.customActivities);
+
   if (candidate.activityChecks && typeof candidate.activityChecks === 'object') {
     for (const [actId, rawRecord] of Object.entries(candidate.activityChecks)) {
-      if (!VALID_ACTIVITY_ID_SET.has(actId)) continue;
+      if (!validActivities.has(actId)) continue;
       const sanitized = sanitizeCheckRecord(rawRecord);
       if (sanitized) {
         base.activityChecks[actId] = sanitized;
+      }
+    }
+  }
+
+  if (candidate.dayOrders && typeof candidate.dayOrders === 'object') {
+    for (const [dayId, rawList] of Object.entries(candidate.dayOrders)) {
+      if (!VALID_DAY_SET.has(dayId)) continue;
+      const cleaned = sanitizeDayOrder(dayId, rawList, base.customActivities);
+      if (cleaned.length > 0) {
+        base.dayOrders[dayId] = cleaned;
+      }
+    }
+  }
+
+  if (candidate.activityCompanions && typeof candidate.activityCompanions === 'object') {
+    for (const [actId, rawComp] of Object.entries(candidate.activityCompanions)) {
+      if (!validActivities.has(actId)) continue;
+      const comp = sanitizeCompanion(rawComp);
+      if (comp) {
+        base.activityCompanions[actId] = comp;
       }
     }
   }
@@ -210,6 +333,11 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
     activityChecks: Object.fromEntries(
       Object.entries(current.activityChecks).map(([k, v]) => [k, { ...v }])
     ),
+    dayOrders: Object.fromEntries(
+      Object.entries(current.dayOrders).map(([k, v]) => [k, [...v]])
+    ),
+    customActivities: current.customActivities.map((item) => ({ ...item })),
+    activityCompanions: { ...current.activityCompanions },
     version: current.version + 1,
     updatedAt: new Date().toISOString(),
   };
@@ -259,9 +387,52 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
     }
   }
 
+  // Add custom activity (placed at the TOP of that day's order)
+  if (patch.addCustomActivity && next.customActivities.length < MAX_CUSTOM_ACTIVITIES) {
+    const created = sanitizeCustomActivity(patch.addCustomActivity);
+    if (created && !next.customActivities.some((item) => item.id === created.id)) {
+      next.customActivities.push(created);
+      const baseIds = BASE_ACTIVITY_IDS_BY_DAY.get(created.dayId) ?? [];
+      const existingOrder = next.dayOrders[created.dayId] ?? baseIds;
+      const withoutDup = existingOrder.filter((id) => id !== created.id);
+      next.dayOrders[created.dayId] = [created.id, ...withoutDup];
+
+      const companion = sanitizeCompanion(patch.addCustomActivity.companion);
+      if (companion) {
+        next.activityCompanions[created.id] = companion;
+      }
+    }
+  }
+
+  // Delete ONLY custom activities (never delete base itinerary cards)
+  if (typeof patch.deleteCustomActivityId === 'string') {
+    const targetId = patch.deleteCustomActivityId.trim();
+    const isCustom = next.customActivities.some((item) => item.id === targetId);
+    if (isCustom) {
+      next.customActivities = next.customActivities.filter((item) => item.id !== targetId);
+      delete next.activityChecks[targetId];
+      delete next.activityCompanions[targetId];
+      for (const dayId of Object.keys(next.dayOrders)) {
+        next.dayOrders[dayId] = next.dayOrders[dayId].filter((id) => id !== targetId);
+      }
+    }
+  }
+
+  const validActivities = buildValidActivitySet(next.customActivities);
+
+  if (patch.dayOrders && typeof patch.dayOrders === 'object') {
+    for (const [dayId, rawList] of Object.entries(patch.dayOrders)) {
+      if (!VALID_DAY_SET.has(dayId)) continue;
+      const cleaned = sanitizeDayOrder(dayId, rawList, next.customActivities);
+      if (cleaned.length > 0) {
+        next.dayOrders[dayId] = cleaned;
+      }
+    }
+  }
+
   if (patch.activityChecks && typeof patch.activityChecks === 'object') {
     for (const [actId, rawRecord] of Object.entries(patch.activityChecks)) {
-      if (!VALID_ACTIVITY_ID_SET.has(actId)) continue;
+      if (!validActivities.has(actId)) continue;
       if (rawRecord === null) {
         delete next.activityChecks[actId];
         continue;
@@ -271,6 +442,22 @@ function mergePatch(current: TripState, patch: TripStatePatch): TripState {
         delete next.activityChecks[actId];
       } else {
         next.activityChecks[actId] = sanitized;
+      }
+    }
+  }
+
+  if (patch.activityCompanions && typeof patch.activityCompanions === 'object') {
+    for (const [actId, rawComp] of Object.entries(patch.activityCompanions)) {
+      if (!validActivities.has(actId)) continue;
+      if (rawComp === null || rawComp === undefined) {
+        delete next.activityCompanions[actId];
+        continue;
+      }
+      const comp = sanitizeCompanion(rawComp);
+      if (comp) {
+        next.activityCompanions[actId] = comp;
+      } else {
+        delete next.activityCompanions[actId];
       }
     }
   }

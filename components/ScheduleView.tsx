@@ -2,37 +2,110 @@
 
 import { useEffect, useState } from 'react';
 import {
+  ACTIVITY_CATEGORIES,
+  COMPANION_OPTIONS,
   ITINERARY_DAYS,
   SLOT_META,
   SLOT_OPTIONS,
   computeTreasureProgress,
+  getOrderedDayActivities,
   resolveSlotDetails,
 } from '@/lib/trip-data';
-import type { ActivityCheckRecord, ActivityItem, DaySchedule, SlotId } from '@/lib/types';
+import type {
+  ActivityCategory,
+  ActivityCheckRecord,
+  ActivityItem,
+  CompanionOption,
+  CustomActivityItem,
+  DaySchedule,
+  SlotId,
+} from '@/lib/types';
 import {
+  AdventureLandscapeSvg,
+  ArrowDownIcon,
+  ArrowUpIcon,
   CheckIcon,
   ClockIcon,
   CompassIcon,
+  GripIcon,
   MapPinIcon,
+  PlusIcon,
   SlashCircleIcon,
+  TrashIcon,
+  UsersIcon,
 } from './Icons';
 
 const CUSTOM_SENTINEL = '__custom__';
 
+interface NewActivityPayload {
+  dayId: string;
+  title: string;
+  time: string;
+  location: string;
+  category: ActivityCategory;
+  notes: string;
+  companion?: CompanionOption;
+}
+
 interface ScheduleViewProps {
   culinaryChoices: Record<SlotId, string>;
   activityChecks: Record<string, ActivityCheckRecord>;
+  customActivities: CustomActivityItem[];
+  dayOrders: Record<string, string[]>;
+  activityCompanions: Record<string, CompanionOption>;
   onSelectCulinary: (slotId: SlotId, placeName: string) => void;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
+  onUpdateCompanion: (activityId: string, companion: CompanionOption | null) => void;
+  onReorderDay: (dayId: string, nextOrder: string[]) => void;
+  onAddCustomActivity: (payload: NewActivityPayload) => void;
+  onDeleteCustomActivity: (activityId: string) => void;
   onOpenRecap: () => void;
   saving: boolean;
 }
 
 function getCurrentHHMM(): string {
   const now = new Date();
-  const h = String(now.getHours()).padStart(2, '0');
-  const m = String(now.getMinutes()).padStart(2, '0');
-  return `${h}:${m}`;
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+interface CompanionSelectorProps {
+  activityId: string;
+  value?: CompanionOption;
+  onChange: (activityId: string, next: CompanionOption | null) => void;
+  disabled: boolean;
+}
+
+function CompanionSelector({
+  activityId,
+  value,
+  onChange,
+  disabled,
+}: CompanionSelectorProps) {
+  return (
+    <div className="companion-section">
+      <span className="companion-label">
+        <UsersIcon />
+        <span>Ke sana dengan siapa?</span>
+      </span>
+      <div className="companion-pills" role="group" aria-label="Pilih peserta kegiatan">
+        {COMPANION_OPTIONS.map((option) => {
+          const isActive = value === option;
+          return (
+            <button
+              key={option}
+              type="button"
+              className="companion-pill"
+              aria-pressed={isActive}
+              disabled={disabled}
+              onClick={() => onChange(activityId, isActive ? null : option)}
+            >
+              {option}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 interface CheckControlsProps {
@@ -52,38 +125,6 @@ function CheckControls({
   const actualTime = record?.actualTime ?? '';
   const timeInputId = `actual-time-${activityId}`;
 
-  function handleToggleVisited() {
-    if (status === 'visited') {
-      onUpdateCheck(activityId, { status: 'pending', actualTime: '', updatedAt: new Date().toISOString() });
-    } else {
-      onUpdateCheck(activityId, {
-        status: 'visited',
-        actualTime: actualTime || getCurrentHHMM(),
-        updatedAt: new Date().toISOString(),
-      });
-    }
-  }
-
-  function handleToggleSkipped() {
-    if (status === 'skipped') {
-      onUpdateCheck(activityId, { status: 'pending', actualTime: '', updatedAt: new Date().toISOString() });
-    } else {
-      onUpdateCheck(activityId, {
-        status: 'skipped',
-        actualTime: '',
-        updatedAt: new Date().toISOString(),
-      });
-    }
-  }
-
-  function handleTimeChange(nextTime: string) {
-    onUpdateCheck(activityId, {
-      status: 'visited',
-      actualTime: nextTime,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
   return (
     <div className="check-bar">
       <div className="check-actions">
@@ -92,7 +133,21 @@ function CheckControls({
           className="check-btn"
           aria-pressed={status === 'visited'}
           disabled={saving}
-          onClick={handleToggleVisited}
+          onClick={() => {
+            if (status === 'visited') {
+              onUpdateCheck(activityId, {
+                status: 'pending',
+                actualTime: '',
+                updatedAt: new Date().toISOString(),
+              });
+            } else {
+              onUpdateCheck(activityId, {
+                status: 'visited',
+                actualTime: actualTime || getCurrentHHMM(),
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }}
         >
           <CheckIcon />
           <span>{status === 'visited' ? 'Terkumpul' : 'Tandai Sudah'}</span>
@@ -103,7 +158,21 @@ function CheckControls({
           className="skip-btn"
           aria-pressed={status === 'skipped'}
           disabled={saving}
-          onClick={handleToggleSkipped}
+          onClick={() => {
+            if (status === 'skipped') {
+              onUpdateCheck(activityId, {
+                status: 'pending',
+                actualTime: '',
+                updatedAt: new Date().toISOString(),
+              });
+            } else {
+              onUpdateCheck(activityId, {
+                status: 'skipped',
+                actualTime: '',
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }}
         >
           <SlashCircleIcon />
           <span>{status === 'skipped' ? 'Aktifkan lagi' : 'Tidak ada kegiatan'}</span>
@@ -122,7 +191,13 @@ function CheckControls({
             className="time-input"
             value={actualTime}
             disabled={saving}
-            onChange={(e) => handleTimeChange(e.target.value)}
+            onChange={(e) =>
+              onUpdateCheck(activityId, {
+                status: 'visited',
+                actualTime: e.target.value,
+                updatedAt: new Date().toISOString(),
+              })
+            }
           />
         </div>
       )}
@@ -130,25 +205,308 @@ function CheckControls({
   );
 }
 
+interface CardMoveToolbarProps {
+  activityTitle: string;
+  isFirst: boolean;
+  isLast: boolean;
+  isCustom?: boolean;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onRequestDelete?: () => void;
+  disabled: boolean;
+}
+
+function CardMoveToolbar({
+  activityTitle,
+  isFirst,
+  isLast,
+  isCustom,
+  onMoveUp,
+  onMoveDown,
+  onRequestDelete,
+  disabled,
+}: CardMoveToolbarProps) {
+  return (
+    <div className="card-move-controls">
+      <span className="drag-hint" title="Geser kartu untuk mengatur urutan" aria-hidden="true">
+        <GripIcon />
+      </span>
+      <button
+        type="button"
+        className="move-btn"
+        disabled={disabled || isFirst}
+        aria-label={`Geser ${activityTitle} ke atas`}
+        onClick={onMoveUp}
+      >
+        <ArrowUpIcon />
+      </button>
+      <button
+        type="button"
+        className="move-btn"
+        disabled={disabled || isLast}
+        aria-label={`Geser ${activityTitle} ke bawah`}
+        onClick={onMoveDown}
+      >
+        <ArrowDownIcon />
+      </button>
+      {isCustom && onRequestDelete && (
+        <button
+          type="button"
+          className="delete-btn"
+          disabled={disabled}
+          aria-label={`Hapus kegiatan ${activityTitle}`}
+          onClick={onRequestDelete}
+        >
+          <TrashIcon />
+          <span>Hapus</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface AddDayActivityProps {
+  dayId: string;
+  dayLabel: string;
+  onAdd: (payload: NewActivityPayload) => void;
+  saving: boolean;
+}
+
+function AddDayActivity({ dayId, dayLabel, onAdd, saving }: AddDayActivityProps) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState('');
+  const [time, setTime] = useState('');
+  const [location, setLocation] = useState('');
+  const [category, setCategory] = useState<ActivityCategory>('Wisata');
+  const [notes, setNotes] = useState('');
+  const [companion, setCompanion] = useState<CompanionOption | undefined>(undefined);
+  const [error, setError] = useState('');
+
+  function resetForm() {
+    setTitle('');
+    setTime('');
+    setLocation('');
+    setCategory('Wisata');
+    setNotes('');
+    setCompanion(undefined);
+    setError('');
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanedTitle = title.trim();
+    if (!cleanedTitle) {
+      setError('Nama kegiatan wajib diisi.');
+      return;
+    }
+    onAdd({
+      dayId,
+      title: cleanedTitle,
+      time: time.trim() || 'Fleksibel',
+      location: location.trim(),
+      category,
+      notes: notes.trim(),
+      companion,
+    });
+    resetForm();
+    setOpen(false);
+  }
+
+  if (!open) {
+    return (
+      <div className="add-card-zone">
+        <button
+          type="button"
+          className="add-card-trigger"
+          onClick={() => setOpen(true)}
+        >
+          <PlusIcon />
+          <span>Tambah Kegiatan di {dayLabel}</span>
+        </button>
+      </div>
+    );
+  }
+
+  const titleId = `add-title-${dayId}`;
+  const timeId = `add-time-${dayId}`;
+  const locId = `add-loc-${dayId}`;
+  const catId = `add-cat-${dayId}`;
+  const noteId = `add-note-${dayId}`;
+
+  return (
+    <div className="add-card-zone">
+      <form className="add-card-form" onSubmit={handleSubmit}>
+        <h4 className="add-form-title">Tambah Kegiatan Baru ({dayLabel})</h4>
+
+        <div className="add-form-grid">
+          <div className="form-field add-form-full">
+            <label className="field-label-neutral" htmlFor={titleId}>
+              Nama kegiatan / destinasi
+            </label>
+            <input
+              id={titleId}
+              type="text"
+              className="text-input"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="Contoh: Foto di Tugu Jogja"
+              maxLength={140}
+            />
+            {error && (
+              <p className="activity-detail" style={{ color: 'var(--danger-ink)' }}>
+                {error}
+              </p>
+            )}
+          </div>
+
+          <div className="form-field">
+            <label className="field-label-neutral" htmlFor={timeId}>
+              Jam rencana (opsional)
+            </label>
+            <input
+              id={timeId}
+              type="text"
+              className="text-input"
+              value={time}
+              onChange={(e) => setTime(e.target.value)}
+              placeholder="Contoh: 16:00-17:00"
+              maxLength={40}
+            />
+          </div>
+
+          <div className="form-field">
+            <label className="field-label-neutral" htmlFor={catId}>
+              Kategori
+            </label>
+            <select
+              id={catId}
+              className="native-select"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as ActivityCategory)}
+            >
+              {ACTIVITY_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="form-field add-form-full">
+            <label className="field-label-neutral" htmlFor={locId}>
+              Lokasi (opsional, untuk link Google Maps)
+            </label>
+            <input
+              id={locId}
+              type="text"
+              className="text-input"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder="Contoh: Tugu Yogyakarta"
+              maxLength={160}
+            />
+          </div>
+
+          <div className="form-field add-form-full">
+            <span className="field-label-neutral">Ke sana dengan siapa? (opsional)</span>
+            <div className="companion-pills" role="group" aria-label="Pilih peserta kegiatan baru">
+              {COMPANION_OPTIONS.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className="companion-pill"
+                  aria-pressed={companion === option}
+                  onClick={() => setCompanion(companion === option ? undefined : option)}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-field add-form-full">
+            <label className="field-label-neutral" htmlFor={noteId}>
+              Catatan (opsional)
+            </label>
+            <input
+              id={noteId}
+              type="text"
+              className="text-input"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Contoh: Bawa kamera & jaket"
+              maxLength={320}
+            />
+          </div>
+        </div>
+
+        <div className="add-form-actions">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => {
+              resetForm();
+              setOpen(false);
+            }}
+          >
+            Batal
+          </button>
+          <button type="submit" className="primary-btn" disabled={saving}>
+            <PlusIcon />
+            <span>Simpan Kegiatan</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 interface CulinarySlotCardProps {
   posNumber: number;
+  isFirst: boolean;
+  isLast: boolean;
+  isDragging: boolean;
+  isDragOver: boolean;
   activity: ActivityItem;
   slotId: SlotId;
   chosenName: string;
   checkRecord?: ActivityCheckRecord;
+  companion?: CompanionOption;
   onSelectCulinary: (slotId: SlotId, placeName: string) => void;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
+  onUpdateCompanion: (activityId: string, next: CompanionOption | null) => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onDragStart: () => void;
+  onDragOver: (e: React.DragEvent) => void;
+  onDrop: () => void;
+  onDragEnd: () => void;
   saving: boolean;
 }
 
 function CulinarySlotCard({
   posNumber,
+  isFirst,
+  isLast,
+  isDragging,
+  isDragOver,
   activity,
   slotId,
   chosenName,
   checkRecord,
+  companion,
   onSelectCulinary,
   onUpdateCheck,
+  onUpdateCompanion,
+  onMoveUp,
+  onMoveDown,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
   saving,
 }: CulinarySlotCardProps) {
   const options = SLOT_OPTIONS[slotId];
@@ -189,52 +547,52 @@ function CulinarySlotCard({
       ? 'pos-node pos-node--skipped'
       : 'pos-node';
 
-  function handleSelectChange(nextValue: string) {
-    if (nextValue === CUSTOM_SENTINEL) {
-      setCustomMode(true);
-      setCustomText(isKnownOption ? '' : chosenName);
-      setCustomError('');
-      return;
-    }
-    setCustomMode(false);
-    setCustomError('');
-    onSelectCulinary(slotId, nextValue);
-  }
-
-  function handleCustomSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const cleaned = customText.trim();
-    if (!cleaned) {
-      setCustomError('Isi nama tempat terlebih dahulu.');
-      return;
-    }
-    setCustomError('');
-    onSelectCulinary(slotId, cleaned);
-  }
+  const itemClass = `trail-item${isDragging ? ' trail-item--dragging' : ''}${
+    isDragOver ? ' trail-item--drag-over' : ''
+  }`;
 
   return (
-    <li className="trail-item">
+    <li
+      className={itemClass}
+      draggable={!saving}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+    >
       <span className={nodeClass} aria-hidden="true">
         {status === 'visited' ? <CheckIcon /> : status === 'skipped' ? '-' : posNumber}
       </span>
       <div className={cardClass}>
-        <div className="activity-meta-row">
-          <span className="activity-time">{activity.time}</span>
-          <span className="category-tag category-tag--culinary">
-            Pos {posNumber}: {activity.category}
-          </span>
-          {status === 'visited' && (
-            <span className="status-tag status-tag--visited">
-              <CheckIcon />
-              <span>
-                Terkumpul{checkRecord?.actualTime ? ` ${checkRecord.actualTime}` : ''}
-              </span>
+        <div className="card-toolbar">
+          <div className="activity-meta-row">
+            <span className="activity-time">{activity.time}</span>
+            <span className="category-tag category-tag--culinary">
+              Pos {posNumber}: {activity.category}
             </span>
-          )}
-          {status === 'skipped' && (
-            <span className="status-tag status-tag--skipped">Tidak ada kegiatan</span>
-          )}
+            {status === 'visited' && (
+              <span className="status-tag status-tag--visited">
+                <CheckIcon />
+                <span>
+                  Terkumpul{checkRecord?.actualTime ? ` ${checkRecord.actualTime}` : ''}
+                </span>
+              </span>
+            )}
+            {status === 'skipped' && (
+              <span className="status-tag status-tag--skipped">Tidak ada kegiatan</span>
+            )}
+          </div>
+
+          <CardMoveToolbar
+            activityTitle={activity.title}
+            isFirst={isFirst}
+            isLast={isLast}
+            onMoveUp={onMoveUp}
+            onMoveDown={onMoveDown}
+            disabled={saving}
+          />
         </div>
+
         <h4 className="activity-title">{activity.title}</h4>
 
         <div className="culinary-picker">
@@ -245,7 +603,18 @@ function CulinarySlotCard({
             id={selectId}
             className="native-select"
             value={customMode ? CUSTOM_SENTINEL : chosenName}
-            onChange={(e) => handleSelectChange(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === CUSTOM_SENTINEL) {
+                setCustomMode(true);
+                setCustomText(isKnownOption ? '' : chosenName);
+                setCustomError('');
+              } else {
+                setCustomMode(false);
+                setCustomError('');
+                onSelectCulinary(slotId, val);
+              }
+            }}
             disabled={saving}
           >
             {options.map((opt) => (
@@ -257,7 +626,19 @@ function CulinarySlotCard({
           </select>
 
           {customMode && (
-            <form className="custom-place-form" onSubmit={handleCustomSubmit}>
+            <form
+              className="custom-place-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleaned = customText.trim();
+                if (!cleaned) {
+                  setCustomError('Isi nama tempat terlebih dahulu.');
+                  return;
+                }
+                setCustomError('');
+                onSelectCulinary(slotId, cleaned);
+              }}
+            >
               <label className="field-label-neutral" htmlFor={customInputId}>
                 Nama tempat kuliner lain ({slotMeta.dayShort})
               </label>
@@ -319,6 +700,13 @@ function CulinarySlotCard({
           </>
         )}
 
+        <CompanionSelector
+          activityId={activity.id}
+          value={companion}
+          onChange={onUpdateCompanion}
+          disabled={saving}
+        />
+
         <CheckControls
           activityId={activity.id}
           record={checkRecord}
@@ -340,22 +728,49 @@ function getInitialSelectedDay(): string {
   return match ? match.id : ITINERARY_DAYS[0].id;
 }
 
+function swapIds(ids: string[], fromIdx: number, toIdx: number): string[] {
+  if (fromIdx < 0 || toIdx < 0 || fromIdx >= ids.length || toIdx >= ids.length) {
+    return ids;
+  }
+  const copy = [...ids];
+  const [moved] = copy.splice(fromIdx, 1);
+  copy.splice(toIdx, 0, moved);
+  return copy;
+}
+
 export function ScheduleView({
   culinaryChoices,
   activityChecks,
+  customActivities,
+  dayOrders,
+  activityCompanions,
   onSelectCulinary,
   onUpdateCheck,
+  onUpdateCompanion,
+  onReorderDay,
+  onAddCustomActivity,
+  onDeleteCustomActivity,
   onOpenRecap,
   saving,
 }: ScheduleViewProps) {
   const [selectedDay, setSelectedDay] = useState<string>(ITINERARY_DAYS[0].id);
   const [viewMode, setViewMode] = useState<'detail' | 'ringkas'>('detail');
+  const [dragState, setDragState] = useState<{ dayId: string; fromId: string } | null>(
+    null
+  );
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedDay(getInitialSelectedDay());
   }, []);
 
-  const progress = computeTreasureProgress(activityChecks);
+  const progress = computeTreasureProgress(
+    activityChecks,
+    customActivities,
+    activityCompanions
+  );
+
   const visibleDays: DaySchedule[] =
     selectedDay === 'all'
       ? ITINERARY_DAYS
@@ -367,15 +782,17 @@ export function ScheduleView({
         Jadwal dan Checklist Pencarian Harta Karun
       </h2>
 
-      <div className="treasure-strip">
-        <div className="treasure-strip-info">
-          <p className="treasure-strip-title">
-            Harta Karun Terkumpul: {progress.visited} / {progress.activeTotal} pos ({progress.percent}%)
+      <div className="quest-hero">
+        <AdventureLandscapeSvg className="quest-hero-art" />
+        <div className="quest-hero-body">
+          <span className="quest-rank-pill">Peringkat: {progress.questRank}</span>
+          <p className="quest-hero-title">
+            {progress.visited} / {progress.activeTotal} Pos Terkumpul ({progress.percent}%)
           </p>
-          <p className="treasure-strip-sub">
+          <p className="quest-hero-sub">
             {progress.skipped > 0
-              ? `${progress.skipped} ditandai tidak ada kegiatan.`
-              : 'Centang setiap pos yang sudah dikunjungi bersama keluarga.'}
+              ? `${progress.skipped} kegiatan ditandai tidak ada. Geser kartu untuk atur urutan.`
+              : 'Geser urutan kartu, tambah kegiatan baru di atas tiap hari, dan catat peserta.'}
           </p>
           <div
             className="progress-track"
@@ -388,7 +805,7 @@ export function ScheduleView({
             <div className="progress-fill" style={{ width: `${progress.percent}%` }} />
           </div>
         </div>
-        <button type="button" className="strip-recap-btn" onClick={onOpenRecap}>
+        <button type="button" className="quest-hero-cta" onClick={onOpenRecap}>
           Lihat Rekap
         </button>
       </div>
@@ -425,8 +842,8 @@ export function ScheduleView({
         <div className="view-toggle-row">
           <p className="view-caption">
             {viewMode === 'detail'
-              ? 'Jalur lengkap setiap pos, menu, catatan, dan checklist kunjungan.'
-              : 'Ringkasan cepat lengkap dengan jarak dan tombol tandai pos.'}
+              ? 'Jalur lengkap setiap pos, tombol geser atas/bawah, peserta, dan checklist.'
+              : 'Ringkasan cepat lengkap dengan jarak, peserta, dan tanda selesai.'}
           </p>
           <div className="segmented" role="group" aria-label="Mode tampilan jadwal">
             <button
@@ -451,6 +868,13 @@ export function ScheduleView({
 
       {visibleDays.map((day) => {
         const dp = progress.byDay[day.id];
+        const orderedActivities = getOrderedDayActivities(
+          day.id,
+          customActivities,
+          dayOrders
+        );
+        const orderedIds = orderedActivities.map((a) => a.id);
+
         return (
           <article key={day.id} className="day-section">
             <header className="day-header">
@@ -469,33 +893,87 @@ export function ScheduleView({
               <p className="day-stay">{day.stayLabel}</p>
             </header>
 
+            <AddDayActivity
+              dayId={day.id}
+              dayLabel={day.shortLabel}
+              onAdd={onAddCustomActivity}
+              saving={saving}
+            />
+
             <div className="motif-divider" aria-hidden="true">
               <span className="motif-diamond" />
             </div>
 
             {viewMode === 'detail' ? (
               <ul className="activity-list">
-                {day.activities.map((activity, idx) => {
+                {orderedActivities.map((activity, idx) => {
                   const posNumber = idx + 1;
+                  const isFirst = idx === 0;
+                  const isLast = idx === orderedActivities.length - 1;
                   const checkRecord = activityChecks[activity.id];
-                  const status = checkRecord?.status ?? 'pending';
+                  const companion = activityCompanions[activity.id];
+                  const isDragging =
+                    dragState?.dayId === day.id && dragState.fromId === activity.id;
+                  const isDragOver =
+                    dragState?.dayId === day.id &&
+                    dragState.fromId !== activity.id &&
+                    dragOverId === activity.id;
+
+                  const moveUp = () =>
+                    onReorderDay(day.id, swapIds(orderedIds, idx, idx - 1));
+                  const moveDown = () =>
+                    onReorderDay(day.id, swapIds(orderedIds, idx, idx + 1));
+
+                  const handleDragStart = () =>
+                    setDragState({ dayId: day.id, fromId: activity.id });
+                  const handleDragOver = (e: React.DragEvent) => {
+                    if (dragState?.dayId === day.id && dragState.fromId !== activity.id) {
+                      e.preventDefault();
+                      setDragOverId(activity.id);
+                    }
+                  };
+                  const handleDrop = () => {
+                    if (dragState?.dayId === day.id && dragState.fromId !== activity.id) {
+                      const fromIdx = orderedIds.indexOf(dragState.fromId);
+                      onReorderDay(day.id, swapIds(orderedIds, fromIdx, idx));
+                    }
+                    setDragState(null);
+                    setDragOverId(null);
+                  };
+                  const handleDragEnd = () => {
+                    setDragState(null);
+                    setDragOverId(null);
+                  };
 
                   if (activity.slotId) {
                     return (
                       <CulinarySlotCard
                         key={activity.id}
                         posNumber={posNumber}
+                        isFirst={isFirst}
+                        isLast={isLast}
+                        isDragging={isDragging}
+                        isDragOver={isDragOver}
                         activity={activity}
                         slotId={activity.slotId}
                         chosenName={culinaryChoices[activity.slotId]}
                         checkRecord={checkRecord}
+                        companion={companion}
                         onSelectCulinary={onSelectCulinary}
                         onUpdateCheck={onUpdateCheck}
+                        onUpdateCompanion={onUpdateCompanion}
+                        onMoveUp={moveUp}
+                        onMoveDown={moveDown}
+                        onDragStart={handleDragStart}
+                        onDragOver={handleDragOver}
+                        onDrop={handleDrop}
+                        onDragEnd={handleDragEnd}
                         saving={saving}
                       />
                     );
                   }
 
+                  const status = checkRecord?.status ?? 'pending';
                   const cardClass =
                     status === 'visited'
                       ? 'activity-card activity-card--visited'
@@ -510,8 +988,20 @@ export function ScheduleView({
                       ? 'pos-node pos-node--skipped'
                       : 'pos-node';
 
+                  const itemClass = `trail-item${isDragging ? ' trail-item--dragging' : ''}${
+                    isDragOver ? ' trail-item--drag-over' : ''
+                  }`;
+
                   return (
-                    <li key={activity.id} className="trail-item">
+                    <li
+                      key={activity.id}
+                      className={itemClass}
+                      draggable={!saving}
+                      onDragStart={handleDragStart}
+                      onDragOver={handleDragOver}
+                      onDrop={handleDrop}
+                      onDragEnd={handleDragEnd}
+                    >
                       <span className={nodeClass} aria-hidden="true">
                         {status === 'visited' ? (
                           <CheckIcon />
@@ -522,26 +1012,75 @@ export function ScheduleView({
                         )}
                       </span>
                       <div className={cardClass}>
-                        <div className="activity-meta-row">
-                          <span className="activity-time">{activity.time}</span>
-                          <span className="category-tag">
-                            Pos {posNumber}: {activity.category}
-                          </span>
-                          {status === 'visited' && (
-                            <span className="status-tag status-tag--visited">
-                              <CheckIcon />
-                              <span>
-                                Terkumpul
-                                {checkRecord?.actualTime ? ` ${checkRecord.actualTime}` : ''}
+                        <div className="card-toolbar">
+                          <div className="activity-meta-row">
+                            <span className="activity-time">{activity.time}</span>
+                            <span className="category-tag">
+                              Pos {posNumber}: {activity.category}
+                            </span>
+                            {activity.isCustom && (
+                              <span className="category-tag category-tag--custom">
+                                Tambahan
                               </span>
-                            </span>
-                          )}
-                          {status === 'skipped' && (
-                            <span className="status-tag status-tag--skipped">
-                              Tidak ada kegiatan
-                            </span>
-                          )}
+                            )}
+                            {status === 'visited' && (
+                              <span className="status-tag status-tag--visited">
+                                <CheckIcon />
+                                <span>
+                                  Terkumpul
+                                  {checkRecord?.actualTime
+                                    ? ` ${checkRecord.actualTime}`
+                                    : ''}
+                                </span>
+                              </span>
+                            )}
+                            {status === 'skipped' && (
+                              <span className="status-tag status-tag--skipped">
+                                Tidak ada kegiatan
+                              </span>
+                            )}
+                          </div>
+
+                          <CardMoveToolbar
+                            activityTitle={activity.title}
+                            isFirst={isFirst}
+                            isLast={isLast}
+                            isCustom={activity.isCustom}
+                            onMoveUp={moveUp}
+                            onMoveDown={moveDown}
+                            onRequestDelete={
+                              activity.isCustom
+                                ? () => setPendingDeleteId(activity.id)
+                                : undefined
+                            }
+                            disabled={saving}
+                          />
                         </div>
+
+                        {activity.isCustom && pendingDeleteId === activity.id && (
+                          <div className="delete-confirm-inline">
+                            <span>Hapus kegiatan tambahan ini?</span>
+                            <button
+                              type="button"
+                              className="danger-solid-btn"
+                              disabled={saving}
+                              onClick={() => {
+                                onDeleteCustomActivity(activity.id);
+                                setPendingDeleteId(null);
+                              }}
+                            >
+                              Ya, hapus
+                            </button>
+                            <button
+                              type="button"
+                              className="cancel-inline-btn"
+                              onClick={() => setPendingDeleteId(null)}
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        )}
+
                         <h4 className="activity-title">{activity.title}</h4>
                         {activity.location && (
                           <p className="activity-detail">
@@ -568,6 +1107,13 @@ export function ScheduleView({
                           </a>
                         )}
 
+                        <CompanionSelector
+                          activityId={activity.id}
+                          value={companion}
+                          onChange={onUpdateCompanion}
+                          disabled={saving}
+                        />
+
                         <CheckControls
                           activityId={activity.id}
                           record={checkRecord}
@@ -581,9 +1127,12 @@ export function ScheduleView({
               </ul>
             ) : (
               <ul className="ringkas-list">
-                {day.activities.map((activity, idx) => {
+                {orderedActivities.map((activity, idx) => {
                   const posNumber = idx + 1;
+                  const isFirst = idx === 0;
+                  const isLast = idx === orderedActivities.length - 1;
                   const checkRecord = activityChecks[activity.id];
+                  const companion = activityCompanions[activity.id];
                   const status = checkRecord?.status ?? 'pending';
                   const stateClass =
                     status === 'visited'
@@ -596,21 +1145,27 @@ export function ScheduleView({
 
                   const titleText = activity.slotId
                     ? `${activity.title}: ${
-                        resolveSlotDetails(activity.slotId, culinaryChoices[activity.slotId])
-                          .placeName
+                        resolveSlotDetails(
+                          activity.slotId,
+                          culinaryChoices[activity.slotId]
+                        ).placeName
                       }`
                     : `${activity.title}${activity.location ? ` (${activity.location})` : ''}`;
 
                   const distanceText = activity.slotId
-                    ? resolveSlotDetails(activity.slotId, culinaryChoices[activity.slotId])
-                        .routeNote
+                    ? resolveSlotDetails(
+                        activity.slotId,
+                        culinaryChoices[activity.slotId]
+                      ).routeNote
                     : activity.distanceFromPrevious && activity.distanceFromPrevious !== '-'
                     ? activity.distanceFromPrevious
                     : '';
 
                   const mapsUrl = activity.slotId
-                    ? resolveSlotDetails(activity.slotId, culinaryChoices[activity.slotId])
-                        .mapsUrl
+                    ? resolveSlotDetails(
+                        activity.slotId,
+                        culinaryChoices[activity.slotId]
+                      ).mapsUrl
                     : activity.mapsUrl ?? '';
 
                   return (
@@ -619,6 +1174,14 @@ export function ScheduleView({
                         <div className="activity-meta-row">
                           <span className="activity-time">{activity.time}</span>
                           <span className="category-tag">Pos {posNumber}</span>
+                          {activity.isCustom && (
+                            <span className="category-tag category-tag--custom">
+                              Tambahan
+                            </span>
+                          )}
+                          {companion && (
+                            <span className="companion-badge">{companion}</span>
+                          )}
                           {status === 'visited' && (
                             <span className="status-tag status-tag--visited">
                               <CheckIcon />
@@ -642,6 +1205,28 @@ export function ScheduleView({
                       </div>
 
                       <div className="ringkas-meta">
+                        <button
+                          type="button"
+                          className="move-btn"
+                          disabled={saving || isFirst}
+                          aria-label={`Geser ${activity.title} ke atas`}
+                          onClick={() =>
+                            onReorderDay(day.id, swapIds(orderedIds, idx, idx - 1))
+                          }
+                        >
+                          <ArrowUpIcon />
+                        </button>
+                        <button
+                          type="button"
+                          className="move-btn"
+                          disabled={saving || isLast}
+                          aria-label={`Geser ${activity.title} ke bawah`}
+                          onClick={() =>
+                            onReorderDay(day.id, swapIds(orderedIds, idx, idx + 1))
+                          }
+                        >
+                          <ArrowDownIcon />
+                        </button>
                         <button
                           type="button"
                           className="check-btn"

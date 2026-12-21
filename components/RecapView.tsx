@@ -2,22 +2,41 @@
 
 import { useMemo, useState } from 'react';
 import {
+  COMPANION_OPTIONS,
   ITINERARY_DAYS,
   computeTreasureProgress,
+  getOrderedDayActivities,
   resolveActivityDisplay,
 } from '@/lib/trip-data';
-import type { ActivityCheckRecord, SlotId } from '@/lib/types';
-import { CheckIcon, ClockIcon, MapPinIcon, SlashCircleIcon } from './Icons';
+import type {
+  ActivityCheckRecord,
+  CompanionOption,
+  CustomActivityItem,
+  SlotId,
+} from '@/lib/types';
+import {
+  AdventureLandscapeSvg,
+  CheckIcon,
+  ClockIcon,
+  MapPinIcon,
+  SlashCircleIcon,
+  UsersIcon,
+} from './Icons';
 
 interface RecapViewProps {
   activityChecks: Record<string, ActivityCheckRecord>;
   culinaryChoices: Record<SlotId, string>;
+  customActivities: CustomActivityItem[];
+  dayOrders: Record<string, string[]>;
+  activityCompanions: Record<string, CompanionOption>;
   onUpdateCheck: (activityId: string, record: ActivityCheckRecord) => void;
+  onUpdateCompanion: (activityId: string, companion: CompanionOption | null) => void;
   onGoToSchedule: () => void;
   saving: boolean;
 }
 
 type RecapFilter = 'visited' | 'skipped' | 'pending';
+type CompanionFilter = 'all' | CompanionOption;
 
 function getCurrentHHMM(): string {
   const now = new Date();
@@ -27,25 +46,33 @@ function getCurrentHHMM(): string {
 export function RecapView({
   activityChecks,
   culinaryChoices,
+  customActivities,
+  dayOrders,
+  activityCompanions,
   onUpdateCheck,
+  onUpdateCompanion,
   onGoToSchedule,
   saving,
 }: RecapViewProps) {
-  const [filter, setFilter] = useState<RecapFilter>('visited');
+  const [statusFilter, setStatusFilter] = useState<RecapFilter>('visited');
+  const [companionFilter, setCompanionFilter] = useState<CompanionFilter>('all');
 
   const progress = useMemo(
-    () => computeTreasureProgress(activityChecks),
-    [activityChecks]
+    () =>
+      computeTreasureProgress(activityChecks, customActivities, activityCompanions),
+    [activityChecks, customActivities, activityCompanions]
   );
 
   const flatEntries = useMemo(() => {
     const items = [];
     for (const day of ITINERARY_DAYS) {
-      for (let idx = 0; idx < day.activities.length; idx += 1) {
-        const act = day.activities[idx];
+      const ordered = getOrderedDayActivities(day.id, customActivities, dayOrders);
+      for (let idx = 0; idx < ordered.length; idx += 1) {
+        const act = ordered[idx];
         const record = activityChecks[act.id];
         const status = record?.status ?? 'pending';
         const display = resolveActivityDisplay(act, culinaryChoices);
+        const companion = activityCompanions[act.id];
         items.push({
           dayId: day.id,
           dayShort: day.shortLabel,
@@ -55,15 +82,23 @@ export function RecapView({
           record,
           status,
           display,
+          companion,
         });
       }
     }
     return items;
-  }, [activityChecks, culinaryChoices]);
+  }, [activityChecks, culinaryChoices, customActivities, dayOrders, activityCompanions]);
 
   const filteredEntries = useMemo(
-    () => flatEntries.filter((entry) => entry.status === filter),
-    [flatEntries, filter]
+    () =>
+      flatEntries.filter((entry) => {
+        if (entry.status !== statusFilter) return false;
+        if (companionFilter !== 'all' && entry.companion !== companionFilter) {
+          return false;
+        }
+        return true;
+      }),
+    [flatEntries, statusFilter, companionFilter]
   );
 
   return (
@@ -72,44 +107,49 @@ export function RecapView({
         Rekap Harta Karun
       </h2>
       <p className="section-intro">
-        Catatan semua destinasi dan kegiatan yang sudah dikunjungi, lengkap dengan waktu
-        aktual dan lokasinya.
+        Rekap lengkap seluruh destinasi (termasuk kegiatan tambahan) mengikuti urutan
+        terbaru, waktu aktual, lokasi, dan peserta yang ikut.
       </p>
 
       <div className="recap-summary-card">
-        <div className="recap-summary-top">
-          <p className="recap-score">
-            {progress.visited} / {progress.activeTotal} Pos
-          </p>
-          <p className="recap-percent">{progress.percent}% terkumpul</p>
-        </div>
-        <div
-          className="progress-track progress-track--on-teal"
-          role="progressbar"
-          aria-label="Persentase pos harta karun terkumpul"
-          aria-valuemin={0}
-          aria-valuemax={progress.activeTotal}
-          aria-valuenow={progress.visited}
-        >
-          <div className="progress-fill" style={{ width: `${progress.percent}%` }} />
-        </div>
+        <AdventureLandscapeSvg className="quest-hero-art" />
+        <div className="recap-summary-content">
+          <span className="quest-rank-pill">Peringkat: {progress.questRank}</span>
+          <div className="recap-summary-top">
+            <p className="recap-score">
+              {progress.visited} / {progress.activeTotal} Pos
+            </p>
+            <p className="recap-percent">{progress.percent}% terkumpul</p>
+          </div>
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-label="Persentase pos harta karun terkumpul"
+            aria-valuemin={0}
+            aria-valuemax={progress.activeTotal}
+            aria-valuenow={progress.visited}
+          >
+            <div className="progress-fill" style={{ width: `${progress.percent}%` }} />
+          </div>
 
-        <div className="recap-counts">
-          <div className="recap-count-box">
-            <span className="recap-count-num">{progress.visited}</span>
-            <span className="recap-count-label">Terkumpul</span>
-          </div>
-          <div className="recap-count-box">
-            <span className="recap-count-num">{progress.pending}</span>
-            <span className="recap-count-label">Belum</span>
-          </div>
-          <div className="recap-count-box">
-            <span className="recap-count-num">{progress.skipped}</span>
-            <span className="recap-count-label">Dilewati</span>
+          <div className="recap-counts">
+            <div className="recap-count-box">
+              <span className="recap-count-num">{progress.visited}</span>
+              <span className="recap-count-label">Terkumpul</span>
+            </div>
+            <div className="recap-count-box">
+              <span className="recap-count-num">{progress.pending}</span>
+              <span className="recap-count-label">Belum</span>
+            </div>
+            <div className="recap-count-box">
+              <span className="recap-count-num">{progress.skipped}</span>
+              <span className="recap-count-label">Dilewati</span>
+            </div>
           </div>
         </div>
       </div>
 
+      <h3 className="recap-subhead">Progres per Hari</h3>
       <div className="recap-days-grid" aria-label="Ringkasan progres per hari">
         {ITINERARY_DAYS.map((day) => {
           const dp = progress.byDay[day.id];
@@ -124,49 +164,90 @@ export function RecapView({
         })}
       </div>
 
-      <div
-        className="filter-row"
-        role="group"
-        aria-label="Filter status checklist"
-        style={{ marginBottom: '16px' }}
-      >
+      <h3 className="recap-subhead">Pos Terkumpul per Peserta</h3>
+      <div className="companion-stats-grid" aria-label="Ringkasan kunjungan per peserta">
+        {COMPANION_OPTIONS.map((option) => (
+          <div key={option} className="companion-stat-card">
+            <span className="companion-stat-name">{option}</span>
+            <span className="companion-stat-count">
+              {progress.visitedByCompanion[option]}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <div className="filter-row" role="group" aria-label="Filter status checklist">
         <button
           type="button"
           className="filter-btn"
-          aria-pressed={filter === 'visited'}
-          onClick={() => setFilter('visited')}
+          aria-pressed={statusFilter === 'visited'}
+          onClick={() => setStatusFilter('visited')}
         >
           Sudah dikunjungi ({progress.visited})
         </button>
         <button
           type="button"
           className="filter-btn"
-          aria-pressed={filter === 'skipped'}
-          onClick={() => setFilter('skipped')}
+          aria-pressed={statusFilter === 'skipped'}
+          onClick={() => setStatusFilter('skipped')}
         >
           Tidak ada kegiatan ({progress.skipped})
         </button>
         <button
           type="button"
           className="filter-btn"
-          aria-pressed={filter === 'pending'}
-          onClick={() => setFilter('pending')}
+          aria-pressed={statusFilter === 'pending'}
+          onClick={() => setStatusFilter('pending')}
         >
           Belum ({progress.pending})
         </button>
       </div>
 
+      <div className="filter-row" role="group" aria-label="Filter peserta">
+        <button
+          type="button"
+          className="filter-btn filter-btn--companion"
+          aria-pressed={companionFilter === 'all'}
+          onClick={() => setCompanionFilter('all')}
+        >
+          Semua Peserta
+        </button>
+        {COMPANION_OPTIONS.map((option) => (
+          <button
+            key={option}
+            type="button"
+            className="filter-btn filter-btn--companion"
+            aria-pressed={companionFilter === option}
+            onClick={() => setCompanionFilter(option)}
+          >
+            {option}
+          </button>
+        ))}
+      </div>
+
       {filteredEntries.length === 0 ? (
         <div className="empty-state">
           <p>
-            {filter === 'visited'
-              ? 'Belum ada pos yang ditandai sudah dikunjungi. Mulai petualangan dari tab Jadwal dan tekan Tandai Sudah setiap tiba di lokasi.'
-              : filter === 'skipped'
+            {companionFilter !== 'all'
+              ? `Belum ada kegiatan pada filter ini untuk peserta "${companionFilter}".`
+              : statusFilter === 'visited'
+              ? 'Belum ada pos yang ditandai sudah dikunjungi. Mulai dari tab Jadwal dan tekan Tandai Sudah setiap tiba di lokasi.'
+              : statusFilter === 'skipped'
               ? 'Belum ada kegiatan yang ditandai Tidak ada kegiatan.'
-              : 'Semua pos aktif sudah berhasil dikumpulkan. Selamat menikmati perjalanan keluarga di Jogja.'}
+              : 'Semua pos aktif sudah berhasil dikumpulkan. Selamat menikmati perjalanan di Jogja.'}
           </p>
-          <button type="button" className="primary-btn" onClick={onGoToSchedule}>
-            Buka Jadwal
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() => {
+              if (companionFilter !== 'all') {
+                setCompanionFilter('all');
+              } else {
+                onGoToSchedule();
+              }
+            }}
+          >
+            {companionFilter !== 'all' ? 'Tampilkan Semua Peserta' : 'Buka Jadwal'}
           </button>
         </div>
       ) : (
@@ -187,6 +268,15 @@ export function RecapView({
                   <span className="recap-day-badge">
                     {entry.dayShort}, Pos {entry.posNumber}
                   </span>
+                  {entry.activity.isCustom && (
+                    <span className="category-tag category-tag--custom">Tambahan</span>
+                  )}
+                  {entry.companion && (
+                    <span className="companion-badge">
+                      <UsersIcon />
+                      <span>{entry.companion}</span>
+                    </span>
+                  )}
                   {entry.status === 'visited' && (
                     <span className="status-tag status-tag--visited">
                       <CheckIcon />
@@ -231,6 +321,32 @@ export function RecapView({
                     />
                   </div>
                 )}
+
+                <div className="companion-section">
+                  <span className="companion-label">
+                    <UsersIcon />
+                    <span>Ke sana dengan siapa:</span>
+                  </span>
+                  <div className="companion-pills" role="group" aria-label="Ubah peserta kegiatan">
+                    {COMPANION_OPTIONS.map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        className="companion-pill"
+                        aria-pressed={entry.companion === option}
+                        disabled={saving}
+                        onClick={() =>
+                          onUpdateCompanion(
+                            entry.activity.id,
+                            entry.companion === option ? null : option
+                          )
+                        }
+                      >
+                        {option}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="recap-card-actions">
                   {entry.display.mapsUrl && !entry.display.isSkippedMeal && (
